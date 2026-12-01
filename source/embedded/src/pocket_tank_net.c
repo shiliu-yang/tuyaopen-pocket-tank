@@ -47,8 +47,7 @@ static int download_percent;
 void pocket_tank_net_init(void)
 {
     /* Device-local KV keeps Wi-Fi settings out of the removable SD card. */
-    tal_kv_cfg_t config = { .seed = "PocketTank-net01", .key = "PocketTank-kv-01" };
-    kv_ready = tal_kv_init(&config) == OPRT_OK;
+    kv_ready = pocket_tank_kv_init();
     uint8_t *bytes = NULL;
     size_t length = 0;
     wifi_nets_clear(&saved);

@@ -13,5 +13,6 @@ int pocket_tank_ui_quarter(int normal, int sensed);
 void pocket_tank_ui_calibrate_point(float *x, float *y, int quarter);
 void pocket_tank_ui_suspend(tank_t *tank);
 uint8_t pocket_tank_ui_brightness(void);
+void pocket_tank_ui_load_brightness(void);
 
 #endif

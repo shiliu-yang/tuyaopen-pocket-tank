@@ -44,7 +44,7 @@ typedef enum {
 } view_t;
 
 typedef struct {
-    uint8_t brightness;
+    uint8_t legacy_brightness;  /* Retain the SD controls layout for existing saves. */
     uint8_t volume;
     uint8_t graphics;
     uint8_t vignette;
@@ -69,7 +69,9 @@ static bool bubble_loop;
 static bool light_tap;
 static uint32_t light_tap_ms;
 static float light_tap_x, light_tap_y;
-static settings_t settings = { .brightness = 80, .volume = 60, .graphics = RENDER_GFX_HIGH, .vignette = 1 };
+static settings_t settings = { .legacy_brightness = 80, .volume = 60, .graphics = RENDER_GFX_HIGH, .vignette = 1 };
+static uint8_t brightness = POCKET_TANK_DEFAULT_BRIGHTNESS;
+static uint8_t saved_brightness = POCKET_TANK_DEFAULT_BRIGHTNESS;
 static int display_quarter;
 static bool reset_armed;
 static bool clock_applied;
@@ -191,8 +193,7 @@ void pocket_tank_ui_init(tank_t *tank)
     settings_t stored = settings;
     size_t size;
     if (persist_port_blob_load("controls", &stored, sizeof(stored), &size) &&
-        (size == 2 || size == sizeof(stored)) && stored.brightness >= 5 &&
-        stored.brightness <= 100 && stored.volume <= 100 &&
+        (size == 2 || size == sizeof(stored)) && stored.volume <= 100 &&
         stored.graphics >= RENDER_GFX_LOW && stored.graphics <= RENDER_GFX_HIGH && stored.vignette <= 1) {
         settings = stored;
     }
@@ -203,7 +204,6 @@ void pocket_tank_ui_init(tank_t *tank)
     uint8_t blob[sizeof(cal)];
     if (persist_port_blob_load("touch-fit", blob, sizeof(blob), &size)) touch_cal_load(blob, size, &cal);
     adv_init_cal(ADV_CELL_STOCK, &cal);
-    pocket_tank_set_brightness(settings.brightness);
     if (pocket_tank_audio_init(settings.volume)) {
         PR_NOTICE("Tank audio ready, volume=%u", settings.volume);
         tank_events_set(on_tank_sound, NULL);
@@ -221,17 +221,31 @@ void pocket_tank_ui_init(tank_t *tank)
 
 uint8_t pocket_tank_ui_brightness(void)
 {
-    return settings.brightness;
+    return brightness;
+}
+
+void pocket_tank_ui_load_brightness(void)
+{
+    brightness = saved_brightness = pocket_tank_load_brightness();
+    PR_NOTICE("Tank startup brightness: %u%%", brightness);
 }
 
 static void save_settings(void)
 {
+    if (brightness != saved_brightness) {
+        if (pocket_tank_save_brightness(brightness)) {
+            saved_brightness = brightness;
+            PR_NOTICE("Tank brightness saved to flash: %u%%", brightness);
+        } else {
+            PR_WARN("Tank brightness flash write failed");
+        }
+    }
     if (memcmp(&settings, &saved_settings, sizeof(settings)) == 0) {
         return;
     }
     if (persist_port_blob_save("controls", &settings, sizeof(settings))) {
         saved_settings = settings;
-        PR_NOTICE("Tank settings saved, brightness=%u volume=%u", settings.brightness, settings.volume);
+        PR_NOTICE("Tank settings saved, volume=%u", settings.volume);
     }
 }
 
@@ -241,8 +255,8 @@ static void touch_settings(tank_t *tank, float x, float y, bool down)
     switch (render_settings_touch(tank, x, y, down, &value)) {
     case SET_TAP_BRIGHT_LIVE:
     case SET_TAP_BRIGHT:
-        if (settings.brightness != value) {
-            settings.brightness = value;
+        if (brightness != value) {
+            brightness = value;
             pocket_tank_set_brightness(value);
         }
         break;
@@ -768,7 +782,7 @@ void pocket_tank_ui_draw(tank_t *tank, uint16_t *frame)
         render_milestones(tank, frame, TANK_W);
     } else if (view == VIEW_SETTINGS) {
         if (render_gfx_busy()) render_gfx_settle(tank, frame, TANK_W);
-        render_settings(tank, frame, TANK_W, settings.brightness, settings.volume);
+        render_settings(tank, frame, TANK_W, brightness, settings.volume);
     } else if (view == VIEW_VISITORS) {
         render_collection(tank, frame, TANK_W);
     } else if (view == VIEW_SHELF) {

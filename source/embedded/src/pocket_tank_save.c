@@ -11,6 +11,34 @@
 
 #define SAVE_MAGIC 0x31535450u
 #define SAVE_MAX_BYTES 16384u
+#define BRIGHTNESS_KV_KEY "tank_brightness"
+
+bool pocket_tank_kv_init(void)
+{
+    static bool ready;
+    if (!ready) {
+        tal_kv_cfg_t config = { .seed = "PocketTank-net01", .key = "PocketTank-kv-01" };
+        ready = tal_kv_init(&config) == OPRT_OK;
+    }
+    return ready;
+}
+
+uint8_t pocket_tank_load_brightness(void)
+{
+    uint8_t level = POCKET_TANK_DEFAULT_BRIGHTNESS;
+    uint8_t *data = NULL;
+    size_t size = 0;
+    if (pocket_tank_kv_init() && tal_kv_get(BRIGHTNESS_KV_KEY, &data, &size) == OPRT_OK) {
+        if (data && size == sizeof(level) && *data >= 5 && *data <= 100) level = *data;
+        tal_free(data);
+    }
+    return level;
+}
+
+bool pocket_tank_save_brightness(uint8_t level)
+{
+    return pocket_tank_kv_init() && tal_kv_set(BRIGHTNESS_KV_KEY, &level, sizeof(level)) == OPRT_OK;
+}
 
 typedef struct {
     uint32_t magic;

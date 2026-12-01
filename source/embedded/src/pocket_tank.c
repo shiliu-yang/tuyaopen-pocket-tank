@@ -112,6 +112,7 @@ static bool init_display(void)
         PR_ERR("Panel open failed: %d", error);
         return false;
     }
+    pocket_tank_set_brightness(pocket_tank_ui_brightness());
     PR_NOTICE("Panel ready: native %ux%u, viewport %dx%d", panel.width, panel.height, VIEW_WIDTH, LCD_HEIGHT);
     swap_colors = panel.is_swap;
 #if !defined(TANK_ROUND)
@@ -351,6 +352,7 @@ static bool touch_wake(bool *armed)
 
 void pocket_tank_run(void)
 {
+    pocket_tank_ui_load_brightness();
     PR_NOTICE("Mounting microSD: SRAM free=%d, PSRAM free=%d", tkl_system_get_free_heap_size(),
               tal_psram_get_free_heap_size());
     int32_t status = tkl_fs_mount(POCKET_TANK_MOUNT, DEV_SDCARD);
