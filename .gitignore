@@ -1,12 +1,29 @@
 # OS / editor
 .DS_Store
+Thumbs.db
 *.swp
 *~
+
+# Local IDE and agent scaffolding
+/.vscode/
+/.agents/
+/.claude/
+/.codex/
+/AGENTS.md
+/CLAUDE.md
 
 # IDE metadata & sharing artifacts
 **/.tuyaopen/
 **/.share/
 **/.miniapp.bak.*/
 
+# Generated miniapp scaffold for this firmware project
+/source/miniapp/
+
+# Python cache
+__pycache__/
+*.py[cod]
+
 # Environment & secrets
 .env*
+/.aws/

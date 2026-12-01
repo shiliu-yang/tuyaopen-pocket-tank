@@ -1,6 +1,7 @@
 build/
 .build/
 dist/
+*.log
 *.o
 *.a
 *.elf
