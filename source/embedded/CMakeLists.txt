@@ -60,4 +60,6 @@ target_compile_options(${EXAMPLE_LIB}
 target_compile_definitions(${EXAMPLE_LIB} PRIVATE POCKET_TANK_T5AI=1)
 if(PLATFORM_BOARD STREQUAL "WAVESHARE_T5AI_TOUCH_AMOLED_1_75")
     target_compile_definitions(${EXAMPLE_LIB} PRIVATE TANK_ROUND=1)
+elseif(PLATFORM_BOARD STREQUAL "NICEMCU_T5_2_8ISP")
+    target_compile_definitions(${EXAMPLE_LIB} PRIVATE POCKET_TANK_NICEMCU=1)
 endif()

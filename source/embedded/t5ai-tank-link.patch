@@ -1,12 +1,12 @@
 diff --git a/src/tuya_service/tal_bluetooth/CMakeLists.txt b/src/tuya_service/tal_bluetooth/CMakeLists.txt
-index 641f6147..9b7288e1 100755
+index 641f6147..b9682f89 100755
 --- a/src/tuya_service/tal_bluetooth/CMakeLists.txt
 +++ b/src/tuya_service/tal_bluetooth/CMakeLists.txt
 @@ -58,6 +58,9 @@ target_include_directories(${MODULE_NAME}
  # list helper force-included by tal_compat.h. Keep warnings but do not fail
  # this vendored stack on them.
  target_compile_options(${MODULE_NAME} PRIVATE -Wno-error)
-+if (TOS_PROJECT_NAME MATCHES "^pocket-tank(-waveshare)?$")
++if (TOS_PROJECT_NAME MATCHES "^pocket-tank(-(waveshare|nicemcu))?$")
 +    target_compile_definitions(${MODULE_NAME} PUBLIC TY_HS_BLE_ROLE_CENTRAL=1)
 +endif()
  

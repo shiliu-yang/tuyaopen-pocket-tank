@@ -41,6 +41,8 @@ static void snapshot_path(char *path, size_t capacity, const char *key, unsigned
 #if defined(TANK_ROUND)
     /* Keep the geometry-dependent tank state separate from rectangular saves. */
     snprintf(path, capacity, POCKET_TANK_FOLDER "save-round-%s-%u.bin", key, slot);
+#elif defined(POCKET_TANK_NICEMCU)
+    snprintf(path, capacity, POCKET_TANK_FOLDER "save-nicemcu-%s-%u.bin", key, slot);
 #else
     snprintf(path, capacity, POCKET_TANK_FOLDER "save-%s-%u.bin", key, slot);
 #endif
@@ -198,6 +200,8 @@ bool shelf_port_frame_del(const char *key) { return persist_port_blob_forget(key
 #define SHELF_SD_BYTES (SHELF_SLOT_SIZE * 25u)
 #if defined(TANK_ROUND)
 #define SHELF_PATH POCKET_TANK_FOLDER "shelf-round.bin"
+#elif defined(POCKET_TANK_NICEMCU)
+#define SHELF_PATH POCKET_TANK_FOLDER "shelf-nicemcu.bin"
 #else
 #define SHELF_PATH POCKET_TANK_FOLDER "shelf.bin"
 #endif

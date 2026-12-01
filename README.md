@@ -1,10 +1,10 @@
 # pocket-tank
 
-本地移植 [Pocket Tank v0.4.3](https://github.com/mediacutlet/pocket-tank/releases/tag/v0.4.3)（`17cd335`）。同一套源码提供 TUYA_T5AI_BOARD 的 3.5 寸 ILI9488 + GT1151 配置，以及 Waveshare T5‑E1‑Touch‑AMOLED‑1.75 的 CO5300 圆屏配置。上游源码及非商业许可证见 `source/embedded/vendor/pocket-tank/`。
+本地移植 [Pocket Tank v0.4.3](https://github.com/mediacutlet/pocket-tank/releases/tag/v0.4.3)（`17cd335`）。同一套源码支持 TUYA_T5AI_BOARD 的 3.5 英寸屏、Waveshare T5‑E1‑Touch‑AMOLED‑1.75 圆屏，以及 NiceMCU T5 2.8 英寸 IPS。上游源码及非商业许可证见 `source/embedded/vendor/pocket-tank/`。
 
 ## 构建与上板
 
-从项目根目录开始，在独立 SDK worktree 的 `feat/pocket-tank` 分支激活环境。两种板型的配置位于 `source/embedded/config/`，用 `tos.py config choice` 切换。
+从项目根目录开始，在独立 SDK worktree 的 `feat/pocket-tank` 分支激活环境。三种板型的配置位于 `source/embedded/config/`，用 `tos.py config choice` 切换。
 
 ```sh
 project="$PWD"
@@ -17,12 +17,13 @@ tos.py config choice -c WAVESHARE_T5AI_TOUCH_AMOLED_1_75
 tos.py build
 ```
 
-切回原板用 `tos.py config choice -c TUYA_T5AI_BOARD`，再运行 `tos.py build`。
+切换到 NiceMCU 用 `tos.py config choice -c NICEMCU_T5_2_8ISP`。切回原板用 `tos.py config choice -c TUYA_T5AI_BOARD`，再运行 `tos.py build`。
 
 | 板型配置 | `source/embedded/dist/` 下的 QIO 烧录包 |
 |---|---|
 | `TUYA_T5AI_BOARD` | `pocket-tank_1.0.0/pocket-tank_QIO_1.0.0.bin` |
 | `WAVESHARE_T5AI_TOUCH_AMOLED_1_75` | `pocket-tank-waveshare_1.0.0/pocket-tank-waveshare_QIO_1.0.0.bin` |
+| `NICEMCU_T5_2_8ISP` | `pocket-tank-nicemcu_1.0.0/pocket-tank-nicemcu_QIO_1.0.0.bin` |
 
 此 worktree 的 T5AI 平台基于 `5d1ec7d1`。`source/embedded/t5ai-psram.patch` 将 AP 通用 PSRAM 堆从 8.625 MiB 扩至 12.0625 MiB，为完整模型、KV 缓存与 RGB565 帧留出空间。当前 worktree 已应用该补丁。新检出可用 `git -C "$sdk/platform/T5AI" apply "$project/source/embedded/t5ai-psram.patch"` 恢复布局。
 
@@ -33,10 +34,10 @@ git -C "$sdk" apply "$project/source/embedded/waveshare-poweroff.patch" "$projec
 git -C "$sdk/platform/T5AI" apply "$project/source/embedded/t5ai-ota.patch" "$project/source/embedded/t5ai-sd-sync.patch"
 ```
 
-SDIO 挂载沿用 SDK 的 `examples/peripherals/sd`。两块板共用 SD 卡上的模型和 tokenizer，各自保存鱼缸状态和设置。微雪板的存档文件以 `save-round-` 开头。
+SDIO 挂载沿用 SDK 的 `examples/peripherals/sd`。三块板共用 SD 卡上的模型和 tokenizer，各自保存鱼缸状态和设置。微雪板和 NiceMCU 的存档分别以 `save-round-`、`save-nicemcu-` 开头。
 
 1. 将 `source/embedded/build/sd-card/pocket-tank/` 整个目录复制到 FAT32 microSD 根目录。两份二进制也可从 [上游固定版本](https://github.com/mediacutlet/pocket-tank/tree/v0.4.3/model/out) 获取。
-2. 用 Windows `tyutool_cli.exe list-ports --json` 确认 CH342 A 口，再写入本次构建的 `*_QIO_*.bin`。本机当前 A 口为 COM17，B 口 COM16 用 `460800` 观察应用日志。
+2. 用 Windows `tyutool_cli.exe list-ports --json` 确认目标板的端口，然后烧录相应的 `*_QIO_*.bin`。涂鸦板和微雪板的 CH342 A 口用于烧录，B 口以 `460800` 观察日志。NiceMCU 用同一个 USB 串口烧录和观察日志，烧录前先关闭串口监视。
    也可以在 Chrome 或 Edge 打开 [TuyaOpen Web Serial](https://www.tuyaopen.ai/tools/web-serial)，选择 T5AI、板卡的下载串口和对应的 QIO 包。
 3. 插卡启动。首次开缸按向导配置两条鱼，滑动字母轮或点箭头取名，再摆放气泡柱。已有存档会继续加载，未完成的开缸向导会重新显示。
 
@@ -47,9 +48,10 @@ SDIO 挂载沿用 SDK 的 `examples/peripherals/sd`。两块板共用 SD 卡上�
 - 商店里购买可摆放的装饰后，拖动调整位置，用层次按钮调整前后，再点 `DONE`。想改位置时，从该装饰的详情选择 `MOVE`。
 - 设置中可调屏幕亮度、音量、自动投喂、图形质量和暗角。点 `MORE` 可进入触控校准、当前鱼缸重置和软件重启。
 - 里程碑页的 `MY TANKS` 可创建、切换、命名和摆放多个鱼缸，出售闲置鱼缸需长按确认。换缸前会保存当前鱼缸和钱包，并用 microSD 上的日志恢复中断的操作。
+- NiceMCU 使用 320×240 横屏，亮度滑杆调整画面亮度，息屏时关闭背光。
 - 微雪板显示电池电量、估算电压和充电状态，低电量时提醒。用 `ROTATION` 锁定当前显示方向。长按 `PWR` 会先尝试保存，再释放电源使能。
 - 从 `MORE → TANK LINK` 在一台 T5 选 `HOST`，另一台选 `JOIN`。连上后，把两台并排放置，在各自屏幕靠另一台的一侧长按门箭头。鱼游过去后可以在 `VISITORS` 查看到访记录。
-- 短按开发板的用户键（涂鸦板 `USER`，微雪板 `KEY`）或点设置中的 `SLEEP` 进入息屏休眠。USB 供电期间，点击屏幕或再按用户键唤醒。唤醒时按实际休眠时长推进鱼缸状态。
+- 短按开发板的用户键（涂鸦板 `USER`，微雪板和 NiceMCU `KEY`）或点设置中的 `SLEEP` 进入息屏休眠。USB 供电期间，点击屏幕或再按用户键唤醒。唤醒时按实际休眠时长推进鱼缸状态。
 
 ## 时间与固件更新
 

@@ -117,6 +117,8 @@ const char *board_port_hw(void)
 {
 #if defined(TANK_ROUND)
     return "waveshare-t5ai-touch-amoled-1-75";
+#elif defined(POCKET_TANK_NICEMCU)
+    return "nicemcu-t5-2-8ips";
 #else
     return "tuya-t5ai-board";
 #endif

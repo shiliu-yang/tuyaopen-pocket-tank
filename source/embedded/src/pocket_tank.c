@@ -23,6 +23,10 @@
 #define LCD_WIDTH TANK_W
 #define LCD_HEIGHT TANK_H
 #define WAKE_KEY "KEY"
+#elif defined(POCKET_TANK_NICEMCU)
+#define LCD_WIDTH 320
+#define LCD_HEIGHT 240
+#define WAKE_KEY "KEY"
 #else
 #define LCD_WIDTH 480
 #define LCD_HEIGHT 320
@@ -39,6 +43,9 @@ static TDL_TP_HANDLE_T touch;
 static TDL_FB_MANAGE_HANDLE_T frames;
 static TDL_DISP_DEV_INFO_T panel;
 static bool panel_is_portrait;
+#if defined(POCKET_TANK_NICEMCU)
+static uint8_t lcd_brightness = 100;
+#endif
 static bool swap_colors;
 static uint16_t *canvas;
 #if !defined(TANK_ROUND)
@@ -52,6 +59,9 @@ static bool finger_down;
 
 void pocket_tank_set_brightness(uint8_t level)
 {
+#if defined(POCKET_TANK_NICEMCU)
+    lcd_brightness = level;
+#endif
     OPERATE_RET status = tdl_disp_set_brightness(display, level);
     if (status != OPRT_OK) {
         PR_ERR("Tank backlight set failed: %d", status);
@@ -129,23 +139,32 @@ static bool init_display(void)
 #if !defined(TANK_ROUND)
 static void fill_portrait_panel(uint16_t *pixels)
 {
-    uint16_t *viewport = pixels + VIEW_LEFT * LCD_HEIGHT;
+#if defined(POCKET_TANK_NICEMCU)
+    /* Match the BSP's LVGL rotation of 90 degrees for the native ST7789. */
+    const bool reverse = panel.rotation == TUYA_DISPLAY_ROTATION_90;
+#else
+    const bool reverse = false;
+#endif
+    const int left = reverse ? LCD_WIDTH - VIEW_LEFT - VIEW_WIDTH : VIEW_LEFT;
+    uint16_t *viewport = pixels + left * LCD_HEIGHT;
     uint16_t *right = viewport + VIEW_WIDTH * LCD_HEIGHT;
-    memset(pixels, 0, VIEW_LEFT * LCD_HEIGHT * sizeof(*pixels));
-    memset(right, 0, (LCD_WIDTH - VIEW_LEFT - VIEW_WIDTH) * LCD_HEIGHT * sizeof(*pixels));
+    memset(pixels, 0, left * LCD_HEIGHT * sizeof(*pixels));
+    memset(right, 0, (LCD_WIDTH - left - VIEW_WIDTH) * LCD_HEIGHT * sizeof(*pixels));
     /* Read each source row and write each rotated row in short contiguous runs. */
     for (int x = 0; x < VIEW_WIDTH; x += ROTATE_TILE) {
         int width = VIEW_WIDTH - x < ROTATE_TILE ? VIEW_WIDTH - x : ROTATE_TILE;
         for (int column = 0; column < LCD_HEIGHT; column += ROTATE_TILE) {
             uint16_t tile[ROTATE_TILE][ROTATE_TILE];
             for (int y = 0; y < ROTATE_TILE; ++y) {
-                const uint16_t *source = canvas + viewport_y[LCD_HEIGHT - 1 - column - y];
+                const int source_y = reverse ? column + y : LCD_HEIGHT - 1 - column - y;
+                const uint16_t *source = canvas + viewport_y[source_y];
                 for (int i = 0; i < width; ++i) {
                     tile[i][y] = source[viewport_x[x + i]];
                 }
             }
             for (int i = 0; i < width; ++i) {
-                uint16_t *row = viewport + (x + i) * LCD_HEIGHT + column;
+                const int row_index = reverse ? VIEW_WIDTH - 1 - x - i : x + i;
+                uint16_t *row = viewport + row_index * LCD_HEIGHT + column;
                 memcpy(row, tile[i], sizeof(tile[i]));
             }
         }
@@ -218,6 +237,18 @@ static bool present(bool blank)
         memset(pixels, 0, LCD_WIDTH * LCD_HEIGHT * sizeof(*pixels));
     } else {
         fill_panel(pixels);
+#if defined(POCKET_TANK_NICEMCU)
+        /* The GPIO backlight supports on/off. Dim the picture for intermediate levels. */
+        if (lcd_brightness < 100) {
+            const uint32_t scale = (lcd_brightness * 64u + 50u) / 100u;
+            for (size_t i = 0; i < LCD_WIDTH * LCD_HEIGHT; ++i) {
+                const uint32_t pixel = pixels[i];
+                const uint32_t rb = (((pixel & 0xf81f) * scale) >> 6) & 0xf81f;
+                const uint32_t g = (((pixel & 0x07e0) * scale) >> 6) & 0x07e0;
+                pixels[i] = (uint16_t)(rb | g);
+            }
+        }
+#endif
         if (swap_colors) {
             tdl_disp_dev_rgb565_swap(pixels, LCD_WIDTH * LCD_HEIGHT);
         }
@@ -283,8 +314,20 @@ static void poll_touch(uint32_t now)
         pocket_tank_ui_touch(&tank, -1, -1, false, now);
         return;
     }
-    const int x = (panel_is_portrait ? point.y : point.x) - VIEW_LEFT;
-    const int y = panel_is_portrait ? LCD_HEIGHT - 1 - point.x : point.y;
+    int x = point.x, y = point.y;
+    if (panel_is_portrait) {
+#if defined(POCKET_TANK_NICEMCU)
+        if (panel.rotation == TUYA_DISPLAY_ROTATION_90) {
+            x = LCD_WIDTH - 1 - point.y;
+            y = point.x;
+        } else
+#endif
+        {
+            x = point.y;
+            y = LCD_HEIGHT - 1 - point.x;
+        }
+    }
+    x -= VIEW_LEFT;
     float logical_x = x * (float)TANK_W / VIEW_WIDTH;
     float logical_y = y * (float)TANK_H / LCD_HEIGHT;
     tank_quarter_from_upright(display_quarter, &logical_x, &logical_y);

@@ -15922,7 +15922,11 @@ static void set_tiles(ctx_t *c, const tank_t *t) {
     const int lv = render_gfx_level(), y = SET_SEG_Y(SET_ROW5_Y);
 #if defined(POCKET_TANK_T5AI) && !defined(TANK_ROUND)
     (void)t;
+#if defined(POCKET_TANK_NICEMCU)
+    set_tile_box(c, SET_BOX_TILE, false, "WAKE", "KEY");
+#else
     set_tile_box(c, SET_BOX_TILE, false, "WAKE", "USER KEY");
+#endif
 #elif TANK_WORN
     set_tile_box(c, SET_BOX_TILE, false, "SCREEN", SET_SCREEN[t->screen_turned ? 1 : 0]);
     set_screen_icon(c, SET_TILE_X0 + 24, y + SET_SEG_H / 2, t->screen_turned, MSP_TEAL);
