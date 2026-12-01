@@ -1,6 +1,9 @@
 #include <math.h>
 #include <stdio.h>
+#include "jelly.h"
+#include "lib_thumbs.h"
 #include "pocket_tank_audio.h"
+#include "pocket_tank_experimental.h"
 #include "pocket_tank_shelf.h"
 #include "progression.h"
 #include "render.h"
@@ -11,10 +14,12 @@
 
 #define SHELF_PAGE_SIZE 8
 #define SHELF_NO_CARD (-2)
+#define LIBRARY_PAGES 2
 
 typedef enum {
     PAGE_SHELF,
     PAGE_LIBRARY,
+    PAGE_JELLY_THEME,
     PAGE_CARD,
     PAGE_RENAME,
     PAGE_REMOVE,
@@ -22,10 +27,12 @@ typedef enum {
 
 static shelf_page_t screen;
 static int page, card, move_from;
+static int library_page, picked_theme;
 static int thumb_w, thumb_h;
 static size_t thumb_pixels;
 static uint16_t *thumbs;
 static bool active_thumb_ready, refresh, locked;
+static bool library_thumbs_ready;
 static bool pressed;
 static float press_x, press_y, hold;
 static uint32_t press_ms;
@@ -52,9 +59,10 @@ void pocket_tank_shelf_open(void)
     pressed = locked = active_thumb_ready = false;
     refresh = true;
     problem = NULL;
+    library_thumbs_ready = false;
     render_shelf_thumb_size(&thumb_w, &thumb_h);
     thumb_pixels = (size_t)thumb_w * thumb_h;
-    if (!thumbs) thumbs = tal_psram_malloc((SHELF_PAGE_SIZE + 1) * thumb_pixels * sizeof(*thumbs));
+    if (!thumbs) thumbs = tal_psram_malloc((SHELF_PAGE_SIZE + 3) * thumb_pixels * sizeof(*thumbs));
 }
 
 void pocket_tank_shelf_close(void)
@@ -98,6 +106,62 @@ static bool swap_tank(tank_t *tank)
     return true;
 }
 
+static void tank_added(int index)
+{
+    if (index < 0) {
+        problem = shelf_free_places() < 1 ? "TANK SHELF IS FULL" : "CANNOT ADD TANK";
+        return;
+    }
+    page = shelf_get(index)->pos / SHELF_PAGE_SIZE;
+    screen = PAGE_SHELF;
+    refresh = true;
+    pocket_tank_audio_play(SND_CONFIRM);
+}
+
+static int fish_tank_price(void)
+{
+    return shelf_count_type(SHELF_TYPE_FISH) > 0 ? SHELF_NEW_PRICE : 0;
+}
+
+static void tap_library(tank_t *tank, float x, float y)
+{
+    const int hit = render_library_tap(x, y, 2);
+    const int64_t now = clock_port_now_unix();
+    if (hit == LIB_TAP_BACK) screen = PAGE_SHELF;
+    else if (hit == LIB_TAP_PREV || hit == LIB_TAP_NEXT) library_page = hit == LIB_TAP_NEXT;
+    else if (hit >= LIB_TAP_ROW0 && hit < LIB_TAP_ROW0 + 2) {
+        if (library_page == 0 && hit == LIB_TAP_ROW0 + 1) {
+            if (shelf_jelly_themes() != (1u << JELLY_THEME_N) - 1) {
+                picked_theme = -1;
+                screen = PAGE_JELLY_THEME;
+            }
+            return;
+        }
+        const int type = library_page == 0 ? SHELF_TYPE_FISH :
+                         hit == LIB_TAP_ROW0 ? SHELF_TYPE_PIRANHA : SHELF_TYPE_MINNOWS;
+        const int price = type == SHELF_TYPE_FISH ? fish_tank_price() : shelf_xt_price(type);
+        if (price < 0) return;
+        if (tank->sd_balance < price) {
+            problem = "NOT ENOUGH SAND DOLLARS";
+            return;
+        }
+        if (type != SHELF_TYPE_FISH) tank_added(progression_get_xt(tank, type, now));
+        else tank_added(price ? progression_buy_tank(tank, price, now) : shelf_new(type, now));
+    }
+}
+
+static void tap_jelly_theme(float x, float y)
+{
+    const int hit = render_jelly_pick_tap(x, y);
+    if (hit == JP_TAP_BACK) screen = PAGE_LIBRARY;
+    else if (hit >= JP_TAP_THEME0 && hit < JP_TAP_THEME0 + JELLY_THEME_N) {
+        const int theme = hit - JP_TAP_THEME0;
+        if (!(shelf_jelly_themes() & (1u << theme))) picked_theme = theme;
+    } else if (hit == JP_TAP_NEW && picked_theme >= 0) {
+        tank_added(shelf_new_jelly(picked_theme, JELLY_TANK_NAMES[picked_theme], clock_port_now_unix()));
+    }
+}
+
 static tank_shelf_action_t shelf_tap(tank_t *tank, float x, float y)
 {
     if (problem) {
@@ -110,19 +174,11 @@ static tank_shelf_action_t shelf_tap(tank_t *tank, float x, float y)
         return TANK_SHELF_STAY;
     }
     if (screen == PAGE_LIBRARY) {
-        const int hit = render_library_tap(x, y, 1);
-        if (hit == LIB_TAP_BACK) screen = PAGE_SHELF;
-        if (hit == LIB_TAP_ROW0) {
-            const int index = progression_buy_tank(tank, SHELF_NEW_PRICE, clock_port_now_unix());
-            if (index >= 0) {
-                page = shelf_get(index)->pos / SHELF_PAGE_SIZE;
-                screen = PAGE_SHELF;
-                refresh = true;
-                pocket_tank_audio_play(SND_CONFIRM);
-            } else {
-                problem = tank->sd_balance < SHELF_NEW_PRICE ? "NEED 300 SAND DOLLARS" : "CANNOT ADD TANK";
-            }
-        }
+        tap_library(tank, x, y);
+        return TANK_SHELF_STAY;
+    }
+    if (screen == PAGE_JELLY_THEME) {
+        tap_jelly_theme(x, y);
         return TANK_SHELF_STAY;
     }
     if (screen == PAGE_CARD) {
@@ -153,7 +209,10 @@ static tank_shelf_action_t shelf_tap(tank_t *tank, float x, float y)
     if (hit == SHELF_TAP_NEXT && page + 1 < pages()) { ++page; refresh = true; }
     if (hit == SHELF_TAP_LIBRARY) {
         if (move_from >= 0) move_from = SHELF_NO_CARD;
-        else screen = PAGE_LIBRARY;
+        else {
+            library_page = 0;
+            screen = PAGE_LIBRARY;
+        }
     }
     if (hit >= SHELF_TAP_SLOT0) {
         const int position = page * SHELF_PAGE_SIZE + hit - SHELF_TAP_SLOT0;
@@ -227,10 +286,48 @@ tank_shelf_action_t pocket_tank_shelf_touch(tank_t *tank, float x, float y, bool
     return age < 700 ? shelf_tap(tank, x, y) : TANK_SHELF_STAY;
 }
 
+static void draw_library(tank_t *tank, uint16_t *frame)
+{
+    const unsigned themes = shelf_jelly_themes();
+    library_row_t rows[2];
+    render_library_set_page(library_page + 1, LIBRARY_PAGES);
+    if (library_page == 0) {
+        const int price = fish_tank_price();
+        rows[0] = (library_row_t){
+            .name = "FISH TANK", .line = "A NEW HOME FOR YOUR FISH.",
+            .thumb = active_thumb_ready && !pocket_tank_experimental_active() ? thumbs + SHELF_PAGE_SIZE * thumb_pixels : NULL,
+            .price = price, .installed = price > 0,
+        };
+        rows[1] = (library_row_t){
+            .name = "JELLY TANK", .line = "GLOWING JELLIES DRIFTING IN THE DARK.",
+            .experimental = true, .installed = themes != 0, .full = themes == (1u << JELLY_THEME_N) - 1,
+        };
+    } else {
+        uint16_t *pictures = thumbs ? thumbs + (SHELF_PAGE_SIZE + 1) * thumb_pixels : NULL;
+        if (pictures && !library_thumbs_ready) {
+            library_thumbs_ready = lib_thumb(LIB_THUMB_PIRANHA, pictures, thumb_w, thumb_h) &&
+                                   lib_thumb(LIB_THUMB_MINNOWS, pictures + thumb_pixels, thumb_w, thumb_h);
+        }
+        const int piranha = shelf_xt_price(SHELF_TYPE_PIRANHA), minnows = shelf_xt_price(SHELF_TYPE_MINNOWS);
+        rows[0] = (library_row_t){
+            .name = "PIRANHAS", .line = "TAP THE WATER TO DROP MEAT.", .experimental = true,
+            .thumb = library_thumbs_ready ? pictures : NULL,
+            .price = piranha < 0 ? 0 : piranha, .installed = piranha < 0, .full = piranha < 0,
+        };
+        rows[1] = (library_row_t){
+            .name = "MINNOWS", .line = "TAP, DRAG OR FEED THE SCHOOL.", .experimental = true,
+            .thumb = library_thumbs_ready ? pictures + thumb_pixels : NULL,
+            .price = minnows < 0 ? 0 : minnows, .installed = minnows < 0, .full = minnows < 0,
+        };
+    }
+    render_library(frame, TANK_W, rows, 2, tank->sd_balance, "");
+}
+
 void pocket_tank_shelf_draw(tank_t *tank, uint16_t *frame)
 {
     if (thumbs && !active_thumb_ready) {
-        render_tank(tank, frame, TANK_W);
+        if (pocket_tank_experimental_active()) pocket_tank_experimental_draw(frame, false);
+        else render_tank(tank, frame, TANK_W);
         render_shelf_thumb(frame, thumbs + SHELF_PAGE_SIZE * thumb_pixels);
         active_thumb_ready = true;
     }
@@ -241,12 +338,15 @@ void pocket_tank_shelf_draw(tank_t *tank, uint16_t *frame)
         return;
     }
     if (screen == PAGE_LIBRARY) {
-        const library_row_t row = {
-            .name = "FISH TANK", .line = "A NEW HOME FOR YOUR FISH.",
-            .thumb = active_thumb_ready ? thumbs + SHELF_PAGE_SIZE * thumb_pixels : NULL,
-            .price = SHELF_NEW_PRICE, .installed = true,
-        };
-        render_library(frame, TANK_W, &row, 1, tank->sd_balance, "");
+        draw_library(tank, frame);
+        return;
+    }
+    if (screen == PAGE_JELLY_THEME) {
+        const char *names[JELLY_THEME_N];
+        const uint16_t *pictures[JELLY_THEME_N] = {0};
+        for (int i = 0; i < JELLY_THEME_N; i++) names[i] = JELLY_THEMES[i].name;
+        render_jelly_pick_set_have(shelf_jelly_themes());
+        render_jelly_pick(frame, TANK_W, names, pictures, picked_theme);
         return;
     }
     render_shelf_set_touch_lock(locked);
@@ -259,10 +359,17 @@ void pocket_tank_shelf_draw(tank_t *tank, uint16_t *frame)
     const shelf_slot_t *slot = &slots[entry->pos % SHELF_PAGE_SIZE];
     const int64_t now = clock_port_now_unix();
     const int days = entry->shelved_unix > 0 && now > entry->shelved_unix ? (now - entry->shelved_unix) / 86400 : 0;
+    const bool experimental = SHELF_TYPE_EXPERIMENTAL(entry->type);
+    const char *const kinds[] = {"FISH TANK", "JELLY TANK", "PIRANHA TANK", "MINNOW TANK"};
+    const char *theme = entry->type == SHELF_TYPE_JELLY && entry->variant < JELLY_THEME_N ?
+                        JELLY_THEMES[entry->variant].name : NULL;
+    render_shelf_set_jelly(theme);
+    render_shelf_set_xt(entry->type == SHELF_TYPE_PIRANHA ? "PIRANHAS" :
+                        entry->type == SHELF_TYPE_MINNOWS ? "MINNOWS" : NULL);
     if (screen == PAGE_RENAME) {
         render_shelf_rename(frame, TANK_W, slot, &name_edit, 3, tank->clock);
     } else {
-        render_shelf_card(frame, TANK_W, slot, "FISH TANK", days, days);
+        render_shelf_card(frame, TANK_W, slot, kinds[entry->type], days, experimental ? -1 : days);
         if (screen == PAGE_REMOVE) {
             int counts[3];
             const int refund = shelf_refund_value(card, counts);

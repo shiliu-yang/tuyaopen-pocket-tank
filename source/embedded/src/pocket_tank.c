@@ -6,6 +6,7 @@
 #include "pocket_tank.h"
 #include "pocket_tank_audio.h"
 #include "pocket_tank_board.h"
+#include "pocket_tank_experimental.h"
 #include "pocket_tank_net.h"
 #include "pocket_tank_ui.h"
 #include "progression.h"
@@ -364,32 +365,39 @@ void pocket_tank_run(void)
         show_message("INSERT FAT32 SD AND RESTART", true);
         return;
     }
-    show_message("LOADING MODEL FROM SD", false);
     touch = tdl_tp_find_dev(DISPLAY_NAME);
     if (touch == NULL || tdl_tp_dev_open(touch) != OPRT_OK) {
         touch = NULL;
         PR_ERR("Cannot open board touch panel");
     }
-    const char *error = pocket_tank_advisor_start();
-    if (error != NULL) {
-        show_message(error, true);
-        return;
-    }
-
-    init_render_cache();
     pocket_tank_net_init();
     pocket_tank_clock_init();
     if (!pocket_tank_shelf_init()) PR_WARN("Tank shelf unavailable");
     shelf_boot(clock_port_now_unix());
-    void *visitor_pages = tal_psram_malloc(collection_more_size());
-    if (visitor_pages) {
-        memset(visitor_pages, 0, collection_more_size());
-        collection_set_more(visitor_pages);
+    const bool experimental = SHELF_TYPE_EXPERIMENTAL(shelf_now()->type);
+    progression_set_jelly(experimental);
+    if (experimental) {
+        show_message("LOADING TANK", false);
+        pocket_tank_experimental_init(shelf_now());
+    } else {
+        show_message("LOADING MODEL FROM SD", false);
+        const char *error = pocket_tank_advisor_start();
+        if (error != NULL) {
+            show_message(error, true);
+            return;
+        }
+        init_render_cache();
+        void *visitor_pages = tal_psram_malloc(collection_more_size());
+        if (visitor_pages) {
+            memset(visitor_pages, 0, collection_more_size());
+            collection_set_more(visitor_pages);
+        }
     }
     tank_init(&tank, tal_system_get_random(UINT32_MAX));
     progression_boot(&tank);
     progression_shelf_settle(&tank);
     progression_swap_carry(&tank);
+    shelf_paid_note();
     shelf_home_note();
 #if defined(TANK_ROUND)
     display_quarter = tank.orient_q;
@@ -410,7 +418,7 @@ void pocket_tank_run(void)
         uint32_t now = tal_system_get_millisecond();
 #if defined(TANK_ROUND)
         if (pocket_tank_board_poweroff_requested() && !pocket_tank_ui_update_busy()) {
-            if (asleep) {
+            if (asleep && !experimental) {
                 progression_slept(&tank, (now - slept_at) / 1000.0f);
                 progression_woke(&tank);
                 slept_at = now;
@@ -428,9 +436,11 @@ void pocket_tank_run(void)
         if ((toggle && !pocket_tank_ui_update_busy() && (button_ready || touch != NULL)) || (asleep && touch_wake(&wake_touch_armed))) {
             if (asleep) {
                 const uint32_t slept_ms = now - slept_at;
-                progression_slept(&tank, slept_ms / 1000.0f);
-                progression_woke(&tank);
-                progression_save(&tank);
+                if (!experimental) {
+                    progression_slept(&tank, slept_ms / 1000.0f);
+                    progression_woke(&tank);
+                    progression_save(&tank);
+                }
                 previous = now;
                 last_report = now;
                 rendered = 0;
@@ -467,9 +477,14 @@ void pocket_tank_run(void)
         if (!finger_down) display_quarter = pocket_tank_ui_quarter(0, -1);
 #endif
         pocket_tank_ui_update(&tank, dt);
-        tank_tick(&tank, dt, pocket_tank_advise);
-        if (!pocket_tank_ui_update_busy()) progression_tick(&tank, dt);
-        collection_tick(&tank, dt);
+        if (experimental) {
+            tank.clock += dt;
+            pocket_tank_experimental_tick(dt);
+        } else {
+            tank_tick(&tank, dt, pocket_tank_advise);
+            if (!pocket_tank_ui_update_busy()) progression_tick(&tank, dt);
+            collection_tick(&tank, dt);
+        }
         pocket_tank_ui_draw(&tank, canvas);
         rendered += present(false);
         if (now - last_report >= 10000) {
@@ -479,7 +494,8 @@ void pocket_tank_run(void)
             rendered = 0;
         }
         uint32_t spent = (uint32_t)tal_system_get_millisecond() - now;
-        /* Keep a CPU slice free for the advisor even when a frame runs long. */
-        tal_system_sleep(spent < FRAME_PERIOD_MS - ADVISOR_SLICE_MS ? FRAME_PERIOD_MS - spent : ADVISOR_SLICE_MS);
+        /* Reserve CPU time for the advisor while the ordinary fish tank is active. */
+        const uint32_t min_idle = experimental ? 1 : ADVISOR_SLICE_MS;
+        tal_system_sleep(spent < FRAME_PERIOD_MS - min_idle ? FRAME_PERIOD_MS - spent : min_idle);
     }
 }
