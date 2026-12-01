@@ -1,0 +1,10 @@
+build/
+.build/
+dist/
+*.o
+*.a
+*.elf
+*.bin
+!vendor/pocket-tank/assets/sounds.bin
+*.map
+*.hex

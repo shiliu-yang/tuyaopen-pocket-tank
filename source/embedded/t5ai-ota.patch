@@ -1,0 +1,50 @@
+diff --git a/tuyaos/tuyaos_adapter/src/system/ota_head.c b/tuyaos/tuyaos_adapter/src/system/ota_head.c
+index ea19b4de..0c0aff8e 100644
+--- a/tuyaos/tuyaos_adapter/src/system/ota_head.c
++++ b/tuyaos/tuyaos_adapter/src/system/ota_head.c
+@@ -389,7 +389,7 @@ OPERATE_RET bk_ota_write_manage_info(void)
+     memset(p_mag, 0, sizeof(manage_info_t));
+ 
+     ret = read_manage_info(p_mag);
+-    if (ret != OPRT_OK) {
++    if (ret == -5) {
+         bk_printf("read_manage_info failed: %d\r\n", ret);
+         p_mag->magic = BSDF_MAGIC;
+         p_mag->state = 1;
+@@ -407,9 +407,11 @@ OPERATE_RET bk_ota_write_manage_info(void)
+         }
+         p_mag->crc32 = crc32;
+ 
+-        tkl_flash_erase(sg_ota_flash_addr.manage_start_addr, 2 * FLASH_SECTOR_SIZE);
+-        tkl_flash_write(sg_ota_flash_addr.manage_start_addr, buf, sizeof(manage_info_t));
+-    }else {
++        ret = tkl_flash_erase(sg_ota_flash_addr.manage_start_addr, 2 * FLASH_SECTOR_SIZE);
++        if (ret == OPRT_OK) {
++            ret = tkl_flash_write(sg_ota_flash_addr.manage_start_addr, buf, sizeof(manage_info_t));
++        }
++    } else if (ret == OPRT_OK) {
+         p_mag->patchsz = sg_file_info.image_size;
+         p_mag->state = 1;
+         p_mag->flh_start_addr = sg_ota_flash_addr.diff_start_addr;
+@@ -424,5 +426,5 @@ OPERATE_RET bk_ota_write_manage_info(void)
+     tkl_system_free(p_mag);
+     p_mag = NULL;
+ 
+-    return OPRT_OK;
++    return ret;
+ }
+\ No newline at end of file
+diff --git a/tuyaos/tuyaos_adapter/src/system/tkl_ota.c b/tuyaos/tuyaos_adapter/src/system/tkl_ota.c
+index 0c0126c9..e3bdc1b0 100755
+--- a/tuyaos/tuyaos_adapter/src/system/tkl_ota.c
++++ b/tuyaos/tuyaos_adapter/src/system/tkl_ota.c
+@@ -461,7 +461,8 @@ OPERATE_RET tkl_ota_end_notify(BOOL_T reset)
+ {
+     tkl_fist_flag = 0;
+ 
+-    bk_ota_write_manage_info();
++    const OPERATE_RET ret = bk_ota_write_manage_info();
++    if (ret != OPRT_OK) return ret;
+ 
+     if(reset) {
+         tkl_system_reset();
