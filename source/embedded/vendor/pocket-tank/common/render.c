@@ -11455,7 +11455,13 @@ static int tools_layout(const tank_t *t, int fish, int *tile, int *tx, int *ty, 
     *bw = 2 * TILE_PAD + 2 * TILE_W + TILE_GAP; *bh = 2 * TILE_PAD + (n > 2 ? 2 * TILE_H + TILE_GAP : TILE_H);
     for (int k = 0; k < n; k++) { tx[k] = *bx + TILE_PAD + (k % 2) * (TILE_W + TILE_GAP); ty[k] = *by + TILE_PAD + (k / 2) * (TILE_H + TILE_GAP); }
 #else
-    *bx = RENDER_CARD_X; *by = RENDER_CARD_Y + RENDER_CARD_H + RENDER_TOOLS_GAP;
+#if defined(POCKET_TANK_NICEMCU)
+    /* Keep the toolbox's widened hit area to the right of the card's. */
+    *bx = RENDER_CARD_X + RENDER_CARD_W + 2 * RENDER_CARD_HIT_SIDE;
+#else
+    *bx = RENDER_CARD_X;
+#endif
+    *by = RENDER_CARD_Y + RENDER_CARD_H + RENDER_TOOLS_GAP;
     *bw = 2 * TILE_PAD + n * TILE_W + (n - 1) * TILE_GAP; *bh = 2 * TILE_PAD + TILE_H;
     for (int k = 0; k < n; k++) { tx[k] = *bx + TILE_PAD + k * (TILE_W + TILE_GAP); ty[k] = *by + TILE_PAD; }
 #endif

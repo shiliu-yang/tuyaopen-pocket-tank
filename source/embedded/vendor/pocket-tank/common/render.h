@@ -225,7 +225,11 @@ void render_stats_card(const tank_t *t, int fish_idx, uint16_t *fb, int stride);
  * it was for the panel's stretched report, which the calibration (09-30)
  * took out. RENDER_CARD_HIT(x, y) is the test. */
 #define RENDER_TOOLS_GAP 14
+#if defined(POCKET_TANK_NICEMCU)
+#define RENDER_CARD_HIT_BELOW 48
+#else
 #define RENDER_CARD_HIT_BELOW RENDER_TOOLS_GAP
+#endif
 #define RENDER_CARD_HIT_SIDE  12
 #define RENDER_CARD_HIT(x, y) ((x) >= RENDER_CARD_X - RENDER_CARD_HIT_SIDE && (x) < RENDER_CARD_X + RENDER_CARD_W + RENDER_CARD_HIT_SIDE && \
                                (y) >= RENDER_CARD_Y && (y) < RENDER_CARD_Y + RENDER_CARD_H + RENDER_CARD_HIT_BELOW)
