@@ -3,10 +3,12 @@
 
 #include "board_com_api.h"
 #include "collection.h"
+#include "gift.h"
 #include "pocket_tank.h"
 #include "pocket_tank_audio.h"
 #include "pocket_tank_board.h"
 #include "pocket_tank_experimental.h"
+#include "pocket_tank_link.h"
 #include "pocket_tank_net.h"
 #include "pocket_tank_ui.h"
 #include "progression.h"
@@ -17,6 +19,10 @@
 #include "tdl_button_manage.h"
 #include "tdl_display_manage.h"
 #include "tdl_tp_manage.h"
+#if defined(POCKET_TANK_ATK)
+#include "tdd_tp_i2c.h"
+#include "tkl_i2c.h"
+#endif
 #include "tkl_fs.h"
 #include "tkl_memory.h"
 
@@ -28,6 +34,12 @@
 #define LCD_WIDTH 320
 #define LCD_HEIGHT 240
 #define WAKE_KEY "KEY"
+#define PANEL_GPIO_BACKLIGHT 1
+#elif defined(POCKET_TANK_ATK)
+#define LCD_WIDTH 800
+#define LCD_HEIGHT 480
+#define WAKE_KEY "KEY"
+#define PANEL_GPIO_BACKLIGHT 1
 #else
 #define LCD_WIDTH 480
 #define LCD_HEIGHT 320
@@ -41,10 +53,22 @@
 
 static TDL_DISP_HANDLE_T display;
 static TDL_TP_HANDLE_T touch;
+#if defined(POCKET_TANK_ATK)
+typedef enum {
+    ATK_TP_NONE,
+    ATK_TP_GOODIX_5D,
+    ATK_TP_FOCALTECH_38,
+} atk_tp_kind_t;
+static atk_tp_kind_t atk_tp;
+static TDL_TP_POS_T atk_tp_last;
+static bool atk_tp_down;
+static uint32_t atk_tp_seen_ms;
+static bool atk_tp_logged_first;
+#endif
 static TDL_FB_MANAGE_HANDLE_T frames;
 static TDL_DISP_DEV_INFO_T panel;
 static bool panel_is_portrait;
-#if defined(POCKET_TANK_NICEMCU)
+#if defined(PANEL_GPIO_BACKLIGHT)
 static uint8_t lcd_brightness = 100;
 #endif
 static bool swap_colors;
@@ -60,7 +84,7 @@ static bool finger_down;
 
 void pocket_tank_set_brightness(uint8_t level)
 {
-#if defined(POCKET_TANK_NICEMCU)
+#if defined(PANEL_GPIO_BACKLIGHT)
     lcd_brightness = level;
 #endif
     OPERATE_RET status = tdl_disp_set_brightness(display, level);
@@ -239,7 +263,7 @@ static bool present(bool blank)
         memset(pixels, 0, LCD_WIDTH * LCD_HEIGHT * sizeof(*pixels));
     } else {
         fill_panel(pixels);
-#if defined(POCKET_TANK_NICEMCU)
+#if defined(PANEL_GPIO_BACKLIGHT)
         /* The GPIO backlight supports on/off. Dim the picture for intermediate levels. */
         if (lcd_brightness < 100) {
             const uint32_t scale = (lcd_brightness * 64u + 50u) / 100u;
@@ -301,14 +325,152 @@ static void show_message(const char *message, bool error)
     }
 }
 
+static bool touch_available(void)
+{
+#if defined(POCKET_TANK_ATK)
+    return touch != NULL || atk_tp != ATK_TP_NONE;
+#else
+    return touch != NULL;
+#endif
+}
+
+#if defined(POCKET_TANK_ATK)
+static void init_atk_touch_fallback(void)
+{
+    TDD_TP_I2C_CFG_T pins = {
+        .port = TUYA_I2C_NUM_0,
+        .scl_pin = TUYA_GPIO_NUM_13,
+        .sda_pin = TUYA_GPIO_NUM_15,
+    };
+    TUYA_IIC_BASE_CFG_T cfg = {
+        .role = TUYA_IIC_MODE_MASTER,
+        .speed = TUYA_IIC_BUS_SPEED_100K,
+        .addr_width = TUYA_IIC_ADDRESS_7BIT,
+    };
+    tdd_tp_i2c_pinmux_config(&pins);
+    if (tkl_i2c_init(pins.port, &cfg) != OPRT_OK) {
+        return;
+    }
+
+    uint32_t product_id = 0;
+    if (tdd_tp_i2c_port_read(pins.port, 0x5D, 0x8140, 2, (uint8_t *)&product_id, sizeof(product_id)) == OPRT_OK) {
+        atk_tp = ATK_TP_GOODIX_5D;
+        PR_NOTICE("ATK touch ready: Goodix @ 0x5D, product=0x%08x", (unsigned)product_id);
+        return;
+    }
+
+    uint8_t chip_id = 0;
+    if (tdd_tp_i2c_port_read(pins.port, 0x38, 0xA3, 1, &chip_id, 1) == OPRT_OK) {
+        atk_tp = ATK_TP_FOCALTECH_38;
+        PR_NOTICE("ATK touch ready: FocalTech @ 0x38, chip=0x%02x", chip_id);
+        return;
+    }
+
+    static const uint8_t probe_addrs[] = {0x15, 0x5A, 0x48};
+    for (size_t i = 0; i < sizeof(probe_addrs); ++i) {
+        uint8_t dummy = 0;
+        if (tdd_tp_i2c_port_read(pins.port, probe_addrs[i], 0x00, 1, &dummy, 1) == OPRT_OK) {
+            PR_NOTICE("ATK touch probe: unexpected I2C device ACKed at 0x%02x (reg0=0x%02x)",
+                      probe_addrs[i], dummy);
+        }
+    }
+    PR_ERR("ATK touch probe: no Goodix(0x14/0x5D) or FocalTech(0x38) on I2C0 GPIO13/15");
+}
+
+static OPERATE_RET read_atk_touch(TDL_TP_POS_T *point, uint8_t *count)
+{
+    *count = 0;
+    if (atk_tp == ATK_TP_GOODIX_5D) {
+        uint8_t status = 0;
+        if (tdd_tp_i2c_port_read(TUYA_I2C_NUM_0, 0x5D, 0x814E, 2, &status, 1) != OPRT_OK) {
+            return OPRT_COM_ERROR;
+        }
+        const uint32_t now = tal_system_get_millisecond();
+        if ((status & 0x80) == 0) {
+            if (atk_tp_down && now - atk_tp_seen_ms < 120) {
+                *point = atk_tp_last;
+                *count = 1;
+            } else {
+                atk_tp_down = false;
+            }
+            return OPRT_OK;
+        }
+        const uint8_t points = status & 0x0F;
+        if (points > 0 && points <= 5) {
+            uint8_t buf[8] = {0};
+            if (tdd_tp_i2c_port_read(TUYA_I2C_NUM_0, 0x5D, 0x814F, 2, buf, sizeof(buf)) == OPRT_OK) {
+                atk_tp_last.x = (uint16_t)buf[2] << 8 | buf[1];
+                atk_tp_last.y = (uint16_t)buf[4] << 8 | buf[3];
+                atk_tp_down = true;
+                atk_tp_seen_ms = now;
+                *point = atk_tp_last;
+                *count = 1;
+                if (!atk_tp_logged_first) {
+                    atk_tp_logged_first = true;
+                    PR_NOTICE("ATK touch first Goodix raw=(%u,%u)", point->x, point->y);
+                }
+            }
+        } else {
+            atk_tp_down = false;
+        }
+        uint8_t clear = 0;
+        tdd_tp_i2c_port_write(TUYA_I2C_NUM_0, 0x5D, 0x814E, 2, &clear, 1);
+        return OPRT_OK;
+    }
+    if (atk_tp == ATK_TP_FOCALTECH_38) {
+        uint8_t td_status = 0;
+        if (tdd_tp_i2c_port_read(TUYA_I2C_NUM_0, 0x38, 0x02, 1, &td_status, 1) != OPRT_OK) {
+            return OPRT_COM_ERROR;
+        }
+        const uint8_t points = td_status & 0x0F;
+        if (points == 0 || points > 5) {
+            return OPRT_OK;
+        }
+        uint8_t buf[4] = {0};
+        if (tdd_tp_i2c_port_read(TUYA_I2C_NUM_0, 0x38, 0x03, 1, buf, sizeof(buf)) != OPRT_OK) {
+            return OPRT_COM_ERROR;
+        }
+        if ((buf[0] >> 6) == 1) {
+            return OPRT_OK;
+        }
+        const uint16_t raw0 = ((uint16_t)(buf[0] & 0x0F) << 8) | buf[1];
+        const uint16_t raw1 = ((uint16_t)(buf[2] & 0x0F) << 8) | buf[3];
+        /* ATK MD0700R FT5206 reports Y in TP1[0..1] and X in TP1[2..3] in landscape. */
+        point->x = raw1;
+        point->y = raw0;
+        *count = 1;
+        if (!atk_tp_logged_first) {
+            atk_tp_logged_first = true;
+            PR_NOTICE("ATK touch first FocalTech raw=(%u,%u) -> (%u,%u)", raw0, raw1, point->x, point->y);
+        }
+        return OPRT_OK;
+    }
+    return OPRT_NOT_FOUND;
+}
+#endif
+
+static OPERATE_RET read_touch_point(TDL_TP_POS_T *point, uint8_t *count)
+{
+    if (touch != NULL) {
+        return tdl_tp_dev_read(touch, 1, point, count);
+    }
+#if defined(POCKET_TANK_ATK)
+    if (atk_tp != ATK_TP_NONE) {
+        return read_atk_touch(point, count);
+    }
+#endif
+    *count = 0;
+    return OPRT_NOT_FOUND;
+}
+
 static void poll_touch(uint32_t now)
 {
-    if (touch == NULL) {
+    if (!touch_available()) {
         return;
     }
     TDL_TP_POS_T point;
     uint8_t count = 0;
-    if (tdl_tp_dev_read(touch, 1, &point, &count) != OPRT_OK) {
+    if (read_touch_point(&point, &count) != OPRT_OK) {
         return;
     }
     finger_down = count > 0;
@@ -341,7 +503,7 @@ static bool touch_wake(bool *armed)
 {
     TDL_TP_POS_T point;
     uint8_t count = 0;
-    if (touch == NULL || tdl_tp_dev_read(touch, 1, &point, &count) != OPRT_OK) {
+    if (!touch_available() || read_touch_point(&point, &count) != OPRT_OK) {
         return false;
     }
     if (count == 0) {
@@ -368,7 +530,12 @@ void pocket_tank_run(void)
     touch = tdl_tp_find_dev(DISPLAY_NAME);
     if (touch == NULL || tdl_tp_dev_open(touch) != OPRT_OK) {
         touch = NULL;
-        PR_ERR("Cannot open board touch panel");
+#if defined(POCKET_TANK_ATK)
+        init_atk_touch_fallback();
+#endif
+        if (!touch_available()) {
+            PR_ERR("Cannot open board touch panel");
+        }
     }
     pocket_tank_net_init();
     pocket_tank_clock_init();
@@ -392,6 +559,12 @@ void pocket_tank_run(void)
             memset(visitor_pages, 0, collection_more_size());
             collection_set_more(visitor_pages);
         }
+        gift_book_t *gifts = tal_psram_malloc(sizeof(*gifts));
+        if (gifts) {
+            memset(gifts, 0, sizeof(*gifts));
+            gifts->persist = true;
+            gift_attach(&tank, gifts);
+        }
     }
     tank_init(&tank, tal_system_get_random(UINT32_MAX));
     progression_boot(&tank);
@@ -406,8 +579,9 @@ void pocket_tank_run(void)
     progression_save(&tank);
     const bool button_ready = init_user_button();
     pocket_tank_ui_init(&tank);
+    pocket_tank_link_cli_init();
     PR_NOTICE("Tank running: %d fish, LCD %dx%d, touch=%s", tank.n_fish, LCD_WIDTH, LCD_HEIGHT,
-              touch == NULL ? "unavailable" : "ready");
+              touch_available() ? "ready" : "unavailable");
     uint32_t previous = tal_system_get_millisecond();
     uint32_t last_report = previous;
     uint32_t slept_at = 0;
@@ -433,7 +607,7 @@ void pocket_tank_run(void)
         }
 #endif
         const bool toggle = __atomic_exchange_n(&sleep_toggle, false, __ATOMIC_RELAXED);
-        if ((toggle && !pocket_tank_ui_update_busy() && (button_ready || touch != NULL)) || (asleep && touch_wake(&wake_touch_armed))) {
+        if ((toggle && !pocket_tank_ui_update_busy() && (button_ready || touch_available())) || (asleep && touch_wake(&wake_touch_armed))) {
             if (asleep) {
                 const uint32_t slept_ms = now - slept_at;
                 if (!experimental) {

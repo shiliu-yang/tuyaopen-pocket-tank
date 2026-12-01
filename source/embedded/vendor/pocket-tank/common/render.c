@@ -15928,7 +15928,7 @@ static void set_tiles(ctx_t *c, const tank_t *t) {
     const int lv = render_gfx_level(), y = SET_SEG_Y(SET_ROW5_Y);
 #if defined(POCKET_TANK_T5AI) && !defined(TANK_ROUND)
     (void)t;
-#if defined(POCKET_TANK_NICEMCU)
+#if defined(POCKET_TANK_NICEMCU) || defined(POCKET_TANK_ATK)
     set_tile_box(c, SET_BOX_TILE, false, "WAKE", "KEY");
 #else
     set_tile_box(c, SET_BOX_TILE, false, "WAKE", "USER KEY");

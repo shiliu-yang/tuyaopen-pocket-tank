@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 
 BOARDS = {
     "pocket-tank": "TUYA_T5AI_BOARD",
+    "pocket-tank-atk": "ATK_T5AI_MINI_BOARD",
     "pocket-tank-nicemcu": "NICEMCU_T5_2_8ISP",
     "pocket-tank-waveshare": "WAVESHARE_T5AI_TOUCH_AMOLED_1_75",
 }

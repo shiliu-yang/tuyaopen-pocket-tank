@@ -2,12 +2,17 @@ diff --git a/src/tuya_service/tal_bluetooth/CMakeLists.txt b/src/tuya_service/ta
 index 641f6147..b9682f89 100755
 --- a/src/tuya_service/tal_bluetooth/CMakeLists.txt
 +++ b/src/tuya_service/tal_bluetooth/CMakeLists.txt
-@@ -58,6 +58,9 @@ target_include_directories(${MODULE_NAME}
+@@ -58,6 +58,12 @@ target_include_directories(${MODULE_NAME}
  # list helper force-included by tal_compat.h. Keep warnings but do not fail
  # this vendored stack on them.
  target_compile_options(${MODULE_NAME} PRIVATE -Wno-error)
-+if (TOS_PROJECT_NAME MATCHES "^pocket-tank(-(waveshare|nicemcu))?$")
-+    target_compile_definitions(${MODULE_NAME} PUBLIC TY_HS_BLE_ROLE_CENTRAL=1)
++if (TOS_PROJECT_NAME MATCHES "^pocket-tank(-(waveshare|nicemcu|atk))?$")
++    target_compile_definitions(${MODULE_NAME} PUBLIC
++        TY_HS_BLE_ROLE_CENTRAL=1
++        TY_HS_BLE_MAX_CONNECTIONS=5
++        TY_HS_BLE_GAP_MAX_PENDING_CONN_PARAM_UPDATE=5
++        TY_HS_BLE_GATT_MAX_PROCS=8
++    )
 +endif()
  
  
@@ -36,3 +41,18 @@ index 8ccad324..d228547f 100644
          init_flag = 1;
      }
      tuya_ble_host_main_run(NULL);
+diff --git a/src/tuya_service/tal_bluetooth/nimble/host/ble_att.c b/src/tuya_service/tal_bluetooth/nimble/host/ble_att.c
+index 9c1b6d11..4e2a8a55 100644
+--- a/src/tuya_service/tal_bluetooth/nimble/host/ble_att.c
++++ b/src/tuya_service/tal_bluetooth/nimble/host/ble_att.c
+@@ -144,10 +144,6 @@ static const struct ble_att_rx_dispatch_entry *ble_att_rx_dispatch_entry_find(ui
+         if (entry->bde_op == op) {
+             return entry;
+         }
+-
+-        if (entry->bde_op > op) {
+-            break;
+-        }
+     }
+ 
+     return NULL;

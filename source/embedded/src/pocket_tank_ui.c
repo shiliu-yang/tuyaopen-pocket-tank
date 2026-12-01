@@ -2,6 +2,7 @@
 #include <string.h>
 #include "advanced.h"
 #include "battery.h"
+#include "gift.h"
 #include "notice.h"
 #include "pocket_tank.h"
 #include "pocket_tank_audio.h"
@@ -36,7 +37,6 @@ typedef enum {
     VIEW_NETWORK,
     VIEW_WIFI_MENU,
     VIEW_WIFI_FORGET,
-    VIEW_LINK_MENU,
     VIEW_LINK,
     VIEW_FIRMWARE,
 #if defined(TANK_ROUND)
@@ -124,6 +124,8 @@ const char *board_port_hw(void)
     return "waveshare-t5ai-touch-amoled-1-75";
 #elif defined(POCKET_TANK_NICEMCU)
     return "nicemcu-t5-2-8ips";
+#elif defined(POCKET_TANK_ATK)
+    return "atk-t5ai-mini-board";
 #else
     return "tuya-t5ai-board";
 #endif
@@ -171,6 +173,7 @@ static void open_view(tank_t *tank, view_t next)
     if (next == VIEW_SETTINGS) {
         render_settings_home();
     }
+    render_give_modal_close();
     select_fish(-1);
     light_tap = false;
     view = next;
@@ -449,6 +452,10 @@ static bool tap_critter(tank_t *tank, float x, float y)
 
 static void tap_tank(tank_t *tank, float x, float y, uint32_t now)
 {
+    if (render_give_modal_step(tank) != RENDER_GM_OFF) {
+        render_give_modal_tap(tank, x, y);
+        return;
+    }
     if (notice_current() && notice_dismiss()) return;
     if (tank->tool == TOOL_BREED) {
         render_breed_tap(tank, x, y);
@@ -460,6 +467,10 @@ static void tap_tank(tank_t *tank, float x, float y, uint32_t now)
     }
     if (render_critter_here(tank, selected) && tap_critter_card(tank, x, y)) return;
     if (selected >= 0 && selected < tank->n_fish) {
+        if (render_give_hit(tank, selected, x, y)) {
+            render_give_tap(tank, selected);
+            return;
+        }
         const int tool = render_tools_hit(tank, selected, x, y);
         if (tool == TOOL_SPONGE || tool == TOOL_SCISSORS || tool == TOOL_BREED) {
             tank_set_tool(tank, tool);
@@ -539,7 +550,15 @@ static void tap_device(tank_t *tank, float x, float y)
         open_view(tank, VIEW_WIFI_MENU);
         break;
     case DEVICE_LINK:
-        if (!pocket_tank_experimental_active()) open_view(tank, VIEW_LINK_MENU);
+        if (!pocket_tank_experimental_active()) {
+            if (pocket_tank_link_status() == TANK_BLE_READY) {
+                pocket_tank_link_open();
+            } else {
+                pocket_tank_link_stop();
+                pocket_tank_link_start(tank);
+            }
+            open_view(tank, VIEW_LINK);
+        }
         break;
     case DEVICE_FIRMWARE:
         ota_offered = pocket_tank_ota_offer(&ota_offer);
@@ -740,10 +759,30 @@ void pocket_tank_ui_touch(tank_t *tank, float x, float y, bool down, uint32_t no
         } else if (press.valid && press.down) {
             pocket_tank_experimental_touch(press.last_x, press.last_y, down);
         }
+    } else if (!setup_active() && view != VIEW_RESET && view != VIEW_CALIBRATION && render_gift_up(tank)) {
+        if (!down && press.down && press.valid && press.inside && !press.moved) {
+            gift_book_t *gifts = gift_of(tank);
+            if (gifts && gifts->ask.on) {
+                const int hit = render_gift_hit(press.x, press.y);
+                if ((hit == GIFT_HIT_ACCEPT || hit == GIFT_HIT_NO) &&
+                    !render_gift_back_window(tank, press.clock)) {
+                    if (gift_answer(gifts, press.clock, tank->clock, hit == GIFT_HIT_ACCEPT)) {
+                        pocket_tank_audio_play(hit == GIFT_HIT_ACCEPT ? SND_CONFIRM : SND_CARD_CLOSE);
+                    }
+                }
+            } else {
+                render_tap_press(press.clock);
+                render_swap_tap(tank, press.x, press.y);
+                render_tap_press_end();
+            }
+        }
     } else if (setup_active()) {
         const bool completing_setup = !down && setup_page() == SETUP_PG_CARE;
         setup_touch(tank, modal_x, modal_y, modal_down);
         if (completing_setup && !setup_active()) PR_NOTICE("Tank first-run setup complete");
+        int sd_edge = 0;
+        const int sd_amount = setup_take_sdgift(&sd_edge);
+        if (sd_amount > 0) pocket_tank_link_sd_send(tank, sd_edge, sd_amount);
         const int renamed = setup_take_renamed();
         const int critter = setup_take_crit_renamed();
         if (renamed >= 0) {
@@ -758,7 +797,7 @@ void pocket_tank_ui_touch(tank_t *tank, float x, float y, bool down, uint32_t no
     } else if (view == VIEW_SETTINGS) {
         touch_settings(tank, modal_x, modal_y, modal_down);
     } else if (view == VIEW_LINK && pocket_tank_link_status() == TANK_BLE_READY) {
-        if (pocket_tank_link_touch(modal_x, modal_y, modal_down, now)) open_view(tank, VIEW_TANK);
+        if (pocket_tank_link_touch(tank, modal_x, modal_y, modal_down, now)) open_view(tank, VIEW_TANK);
     } else if (view == VIEW_NETWORK) {
         update_touch(modal_x, modal_y, modal_down);
     } else if (view == VIEW_CALIBRATION) {
@@ -781,19 +820,22 @@ void pocket_tank_ui_touch(tank_t *tank, float x, float y, bool down, uint32_t no
                 if (render_collection_tap(tank, press.x, press.y) == COLL_TAP_CLOSE) open_view(tank, VIEW_MILESTONES);
             }
             else if (view == VIEW_DEVICE) tap_device(tank, press.x, press.y);
-            else if (view == VIEW_LINK_MENU) {
-                int hit = render_t5_menu_hit(press.x, press.y, 3);
-                if (hit == 2) open_view(tank, VIEW_DEVICE);
-                if (hit == 0 || hit == 1) {
-                    pocket_tank_link_stop();
-                    pocket_tank_link_start(tank, hit == 0);
-                    open_view(tank, VIEW_LINK);
-                }
-            }
             else if (view == VIEW_LINK) {
-                if (render_t5_menu_hit(press.x, press.y, 1) == 0) {
-                    pocket_tank_link_stop();
-                    open_view(tank, VIEW_LINK_MENU);
+                const tank_ble_status_t st = pocket_tank_link_status();
+                if (st == TANK_BLE_WAITING) {
+                    if (render_t5_menu_hit(press.x, press.y, 1) == 0) {
+                        pocket_tank_link_stop();
+                        open_view(tank, VIEW_DEVICE);
+                    }
+                } else {
+                    const int hit = render_t5_menu_hit(press.x, press.y, 2);
+                    if (hit == 0) {
+                        pocket_tank_link_stop();
+                        pocket_tank_link_start(tank);
+                    } else if (hit == 1) {
+                        pocket_tank_link_stop();
+                        open_view(tank, VIEW_DEVICE);
+                    }
                 }
             }
             else if (view == VIEW_FIRMWARE) tap_firmware(tank, press.x, press.y);
@@ -808,13 +850,13 @@ void pocket_tank_ui_touch(tank_t *tank, float x, float y, bool down, uint32_t no
 #endif
             else tap_tank(tank, press.x, press.y, now);
             render_tap_press_end();
-        } else if (view == VIEW_TANK && press.moved && tank->tool == TOOL_HAND && selected < 0 &&
-                   press.y < 60 && press.last_y - press.y >= 40) {
+        } else if (view == VIEW_TANK && !render_card_over_tank(tank) && press.moved && tank->tool == TOOL_HAND &&
+                   selected < 0 && press.y < 60 && press.last_y - press.y >= 40) {
             tank_feed(tank, press.last_x, 3);
         } else if (view == VIEW_MILESTONES && press.moved) {
             render_milestones_swipe(tank, press.x, press.y, press.last_x - press.x);
         }
-    } else if (down && press.valid && inside && view == VIEW_TANK) {
+    } else if (down && press.valid && inside && view == VIEW_TANK && !render_card_over_tank(tank)) {
         if (tank->tool == TOOL_SPONGE || tank->tool == TOOL_SCISSORS) {
             tank_touch_drag(tank, x, y);
         } else if (tank->tool == TOOL_HAND && selected < 0 && !press.moved && now - press.ms > 300) {
@@ -843,8 +885,10 @@ void pocket_tank_ui_update(tank_t *tank, float dt)
         else pocket_tank_audio_stop(SND_BUBBLES_LOOP);
         bubble_loop = bubbles;
     }
+    render_gift_allow(!pocket_tank_experimental_active() && !setup_active() &&
+                      view != VIEW_RESET && view != VIEW_CALIBRATION);
     tank->hold_light = setup_active() && !setup_is_about();
-    tank->ui_cover = setup_active() || view != VIEW_TANK;
+    tank->ui_cover = setup_active() || view != VIEW_TANK || render_card_over_tank(tank);
     notice_tick(tank, dt, tank->ui_cover || setup_holds_notices(tank));
     const int cue = notice_take_cue();
     if (cue >= 0) pocket_tank_audio_play(cue);
@@ -875,16 +919,21 @@ void pocket_tank_ui_draw(tank_t *tank, uint16_t *frame)
         render_t5_menu(frame, TANK_W, "DEVICE", rows, DEVICE_COUNT);
     } else if (view == VIEW_CALIBRATION) {
         adv_render(frame, TANK_W);
-    } else if (view == VIEW_LINK_MENU) {
-        const char *rows[] = { "HOST", "JOIN", "BACK" };
-        render_t5_menu(frame, TANK_W, "TANK LINK", rows, 3);
     } else if (view == VIEW_LINK) {
-        const tank_ble_status_t status = pocket_tank_link_status();
-        if (status == TANK_BLE_READY) {
-            pocket_tank_link_draw(tank, frame);
+        if (setup_is_sdgift()) {
+            render_tank(tank, frame, TANK_W);
+            render_setup(tank, frame, TANK_W, tank->clock);
         } else {
-            const char *rows[] = { "BACK" };
-            render_t5_menu(frame, TANK_W, status == TANK_BLE_WAITING ? "FINDING TANK" : "LINK CLOSED", rows, 1);
+            const tank_ble_status_t status = pocket_tank_link_status();
+            if (status == TANK_BLE_READY) {
+                pocket_tank_link_draw(tank, frame);
+            } else if (status == TANK_BLE_WAITING) {
+                const char *rows[] = { "BACK" };
+                render_t5_menu(frame, TANK_W, "FINDING TANK", rows, 1);
+            } else {
+                const char *rows[] = { "TRY AGAIN", "BACK" };
+                render_t5_menu(frame, TANK_W, "LINK CLOSED", rows, 2);
+            }
         }
     } else if (view == VIEW_FIRMWARE) {
         draw_firmware(frame);
@@ -930,6 +979,7 @@ void pocket_tank_ui_draw(tank_t *tank, uint16_t *frame)
             render_battery(frame, TANK_W, percent / 100.0f, state, tank->clock);
         }
 #endif
+        render_sd_toast(tank, frame, TANK_W);
         pocket_tank_link_draw_doors(tank, frame);
         if (selected >= 0) render_stats_card(tank, selected, frame, TANK_W);
         render_tool_chip(tank, selected, frame, TANK_W);
@@ -939,15 +989,22 @@ void pocket_tank_ui_draw(tank_t *tank, uint16_t *frame)
             render_notice(tank, frame, TANK_W, notice->kind, notice->fish, notice->bit,
                           1.0f - notice->age / NOTICE_UP_S);
         }
+        render_give_modal(tank, frame, TANK_W);
+    }
+    if (!pocket_tank_experimental_active()) {
+        if (view != VIEW_MILESTONES) render_gift(tank, frame, TANK_W);
+        const int cue = render_gift_take_cue();
+        if (cue >= 0) pocket_tank_audio_play(cue);
     }
 }
 
 void pocket_tank_ui_suspend(tank_t *tank)
 {
     if (setup_active()) setup_touch(tank, -1, -1, false);
+    render_give_modal_close();
     if (view == VIEW_CALIBRATION || view == VIEW_RESET) open_view(tank, VIEW_DEVICE);
     if (view == VIEW_NETWORK) open_view(tank, VIEW_WIFI_MENU);
-    if (view == VIEW_LINK) open_view(tank, VIEW_LINK_MENU);
+    if (view == VIEW_LINK) open_view(tank, VIEW_DEVICE);
     pocket_tank_link_stop();
     render_settings_cancel();
     save_settings();
