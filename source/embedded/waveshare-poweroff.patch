@@ -1,0 +1,43 @@
+diff --git a/boards/T5AI/WAVESHARE_T5AI_TOUCH_AMOLED_1_75/board_com_api.c b/boards/T5AI/WAVESHARE_T5AI_TOUCH_AMOLED_1_75/board_com_api.c
+index dbaf891c..200d8303 100644
+--- a/boards/T5AI/WAVESHARE_T5AI_TOUCH_AMOLED_1_75/board_com_api.c
++++ b/boards/T5AI/WAVESHARE_T5AI_TOUCH_AMOLED_1_75/board_com_api.c
+@@ -91,6 +91,13 @@ OPERATE_RET __board_register_audio(void)
+     return rt;
+ }
+ 
++extern bool pocket_tank_waveshare_poweroff_hook(void) __attribute__((weak));
++
++void board_waveshare_power_off(void)
++{
++    tkl_gpio_write(BOARD_PWR_EN_PIN, TUYA_GPIO_LEVEL_LOW);
++}
++
+ static void __button_function_cb(char *name, TDL_BUTTON_TOUCH_EVENT_E event, void *argc)
+ {
+     switch (event) {
+@@ -100,7 +107,9 @@ static void __button_function_cb(char *name, TDL_BUTTON_TOUCH_EVENT_E event, voi
+ 
+     case TDL_BUTTON_LONG_PRESS_START: {
+         PR_NOTICE("%s: long press", name);
+-        tkl_gpio_write(BOARD_PWR_EN_PIN, TUYA_GPIO_LEVEL_LOW);
++        if (!pocket_tank_waveshare_poweroff_hook || !pocket_tank_waveshare_poweroff_hook()) {
++            board_waveshare_power_off();
++        }
+     } break;
+ 
+     default:
+diff --git a/boards/T5AI/WAVESHARE_T5AI_TOUCH_AMOLED_1_75/qmi8658.h b/boards/T5AI/WAVESHARE_T5AI_TOUCH_AMOLED_1_75/qmi8658.h
+index 6cacbbf7..02d659b5 100644
+--- a/boards/T5AI/WAVESHARE_T5AI_TOUCH_AMOLED_1_75/qmi8658.h
++++ b/boards/T5AI/WAVESHARE_T5AI_TOUCH_AMOLED_1_75/qmi8658.h
+@@ -25,7 +25,9 @@ OPERATE_RET dev_i2c_read_nbytes(uint8_t addr, uint8_t reg, uint8_t *pdata, uint3
+ #define QMI8658_ADDRESS_LOW  0x6A
+ #define QMI8658_ADDRESS_HIGH 0x6B
+ 
++#ifndef M_PI
+ #define M_PI (3.14159265358979323846f)
++#endif
+ #define ONE_G (9.807f)
+ 
+ #define QMI8658_DISABLE_ALL    0x00
