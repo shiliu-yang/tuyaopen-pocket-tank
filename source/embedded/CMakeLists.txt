@@ -50,7 +50,7 @@ target_include_directories(${EXAMPLE_LIB}
         ${APP_INC}
         ${POCKET_TANK_COMMON}
         ${POCKET_TANK_COMMON}/llm
-        ${CMAKE_SOURCE_DIR}/src/tuya_service/tal_bluetooth/nimble/host
+        ${CMAKE_SOURCE_DIR}/src/system/tal_bluetooth/nimble/host
     )
 
 target_compile_options(${EXAMPLE_LIB}

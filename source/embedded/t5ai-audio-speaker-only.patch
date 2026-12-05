@@ -1,0 +1,23 @@
+diff --git a/src/components/peripherals/audio_codecs/tdd_audio/src/tdd_audio.c b/src/components/peripherals/audio_codecs/tdd_audio/src/tdd_audio.c
+index 182b9a3..36efcb1 100755
+--- a/src/components/peripherals/audio_codecs/tdd_audio/src/tdd_audio.c
++++ b/src/components/peripherals/audio_codecs/tdd_audio/src/tdd_audio.c
+@@ -90,14 +90,16 @@ static OPERATE_RET __tdd_audio_open(TDD_AUDIO_HANDLE_T handle, TDL_AUDIO_MIC_CB
+     TKL_AUDIO_CONFIG_T config;
+     memset(&config, 0, sizeof(TKL_AUDIO_CONFIG_T));
+ 
+-    config.enable = tdd_audio_cfg->aec_enable;
++    /* Only enable AEC and mic capture thread when a mic callback is provided;
++       speaker-only callers otherwise pay for unused aec_alg + voice_read threads. */
++    config.enable = mic_cb ? tdd_audio_cfg->aec_enable : 0;
+     config.ai_chn = tdd_audio_cfg->ai_chn;
+     config.sample = tdd_audio_cfg->sample_rate;
+     config.datebits = tdd_audio_cfg->data_bits;
+     config.channel = tdd_audio_cfg->channel;
+     config.codectype = TKL_CODEC_AUDIO_PCM;
+     config.card = TKL_AUDIO_TYPE_BOARD;
+-    config.put_cb = __tkl_audio_frame_put;
++    config.put_cb = mic_cb ? __tkl_audio_frame_put : NULL;
+ 
+     config.spk_sample = tdd_audio_cfg->spk_sample_rate;
+     config.spk_gpio = tdd_audio_cfg->spk_pin;

@@ -7,6 +7,7 @@
 #include "pocket_tank.h"
 #include "pocket_tank_audio.h"
 #include "pocket_tank_board.h"
+#include "pocket_tank_cloud.h"
 #include "pocket_tank_experimental.h"
 #include "pocket_tank_link.h"
 #include "pocket_tank_net.h"
@@ -590,8 +591,27 @@ void pocket_tank_run(void)
     bool wake_touch_armed = false;
     for (;;) {
         uint32_t now = tal_system_get_millisecond();
+        const bool update_busy = pocket_tank_ui_update_busy() || pocket_tank_cloud_ota_busy();
+        if (pocket_tank_cloud_take_save_request()) {
+            if (!experimental) progression_save(&tank);
+            pocket_tank_cloud_mark_saved();
+        }
+        const int req_bright = pocket_tank_cloud_take_brightness_request();
+        if (req_bright >= 5 && req_bright <= 100) {
+            pocket_tank_ui_set_brightness((uint8_t)req_bright, !asleep);
+        }
+        const int req_vol = pocket_tank_cloud_take_volume_request();
+        if (req_vol >= 0 && req_vol <= 100) {
+            pocket_tank_ui_set_volume((uint8_t)req_vol, !asleep);
+        }
+        if (pocket_tank_cloud_take_feed_request() && !experimental && !update_busy) {
+            tank_feed(&tank, TANK_W * 0.5f, 3);
+            pocket_tank_cloud_report_fed();
+        }
+        const int req_sleep = pocket_tank_cloud_take_sleep_request();
+        const bool cloud_sleep_toggle = (req_sleep == 0 && asleep) || (req_sleep == 1 && !asleep);
 #if defined(TANK_ROUND)
-        if (pocket_tank_board_poweroff_requested() && !pocket_tank_ui_update_busy()) {
+        if (pocket_tank_board_poweroff_requested() && !update_busy) {
             if (asleep && !experimental) {
                 progression_slept(&tank, (now - slept_at) / 1000.0f);
                 progression_woke(&tank);
@@ -607,7 +627,8 @@ void pocket_tank_run(void)
         }
 #endif
         const bool toggle = __atomic_exchange_n(&sleep_toggle, false, __ATOMIC_RELAXED);
-        if ((toggle && !pocket_tank_ui_update_busy() && (button_ready || touch_available())) || (asleep && touch_wake(&wake_touch_armed))) {
+        if ((((toggle && (button_ready || touch_available())) || cloud_sleep_toggle) && !update_busy) ||
+            (asleep && touch_wake(&wake_touch_armed))) {
             if (asleep) {
                 const uint32_t slept_ms = now - slept_at;
                 if (!experimental) {
@@ -635,6 +656,14 @@ void pocket_tank_run(void)
             asleep = !asleep;
         }
         if (asleep) {
+            int bat_pct = -1, bat_mv = 0, bat_state = 0;
+#if defined(TANK_ROUND)
+            if (!pocket_tank_board_battery(&bat_pct, &bat_mv, &bat_state)) bat_pct = -1;
+#else
+            (void)bat_mv;
+            (void)bat_state;
+#endif
+            pocket_tank_cloud_sync_state(pocket_tank_ui_brightness(), pocket_tank_ui_volume(), true, bat_pct, tank.n_fish);
             tal_system_sleep(80);
             continue;
         }
@@ -656,11 +685,21 @@ void pocket_tank_run(void)
             pocket_tank_experimental_tick(dt);
         } else {
             tank_tick(&tank, dt, pocket_tank_advise);
-            if (!pocket_tank_ui_update_busy()) progression_tick(&tank, dt);
+            if (!update_busy) progression_tick(&tank, dt);
             collection_tick(&tank, dt);
         }
         pocket_tank_ui_draw(&tank, canvas);
         rendered += present(false);
+        {
+            int bat_pct = -1, bat_mv = 0, bat_state = 0;
+#if defined(TANK_ROUND)
+            if (!pocket_tank_board_battery(&bat_pct, &bat_mv, &bat_state)) bat_pct = -1;
+#else
+            (void)bat_mv;
+            (void)bat_state;
+#endif
+            pocket_tank_cloud_sync_state(pocket_tank_ui_brightness(), pocket_tank_ui_volume(), false, bat_pct, tank.n_fish);
+        }
         if (now - last_report >= 10000) {
             PR_NOTICE("Tank: %d fish, %u.%u fps, PSRAM free=%d", tank.n_fish, rendered / 10, rendered % 10,
                       tal_psram_get_free_heap_size());

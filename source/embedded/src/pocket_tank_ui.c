@@ -235,7 +235,20 @@ uint8_t pocket_tank_ui_brightness(void)
 void pocket_tank_ui_load_brightness(void)
 {
     brightness = saved_brightness = pocket_tank_load_brightness();
-    PR_NOTICE("Tank startup brightness: %u%%", brightness);
+    PR_NOTICE("Tank startup brightness: %u pct", brightness);
+}
+
+void pocket_tank_ui_set_brightness(uint8_t level, bool apply_panel)
+{
+    if (level < 5) level = 5;
+    if (level > 100) level = 100;
+    brightness = level;
+    if (apply_panel) {
+        pocket_tank_set_brightness(level);
+    }
+    if (brightness != saved_brightness && pocket_tank_save_brightness(brightness)) {
+        saved_brightness = brightness;
+    }
 }
 
 static void save_settings(void)
@@ -243,7 +256,7 @@ static void save_settings(void)
     if (brightness != saved_brightness) {
         if (pocket_tank_save_brightness(brightness)) {
             saved_brightness = brightness;
-            PR_NOTICE("Tank brightness saved to flash: %u%%", brightness);
+            PR_NOTICE("Tank brightness saved to flash: %u pct", brightness);
         } else {
             PR_WARN("Tank brightness flash write failed");
         }
@@ -254,6 +267,26 @@ static void save_settings(void)
     if (persist_port_blob_save("controls", &settings, sizeof(settings))) {
         saved_settings = settings;
         PR_NOTICE("Tank settings saved, volume=%u", settings.volume);
+    }
+}
+
+uint8_t pocket_tank_ui_volume(void)
+{
+    return settings.volume;
+}
+
+void pocket_tank_ui_set_volume(uint8_t level, bool play_feedback)
+{
+    if (level > 100) level = 100;
+    if (settings.volume != level) {
+        settings.volume = level;
+        pocket_tank_audio_volume(level);
+        if (level == 0) {
+            pocket_tank_audio_suspend();
+        } else if (play_feedback) {
+            pocket_tank_audio_play(SND_WHEEL_TICK);
+        }
+        save_settings();
     }
 }
 

@@ -126,7 +126,7 @@ static void poll_battery(void)
     const int state = charge == TDL_CHG_CHARGING ? BAT_CHARGING :
                       charge == TDL_CHG_FULL ? BAT_FULL : BAT_ON_BATTERY;
     if (!was_valid || state != battery_state) {
-        PR_NOTICE("Tank battery: %u%%, %u mV, charger=%s", (unsigned)percent, (unsigned)millivolts,
+        PR_NOTICE("Tank battery: %u pct, %u mV, charger=%s", (unsigned)percent, (unsigned)millivolts,
                   state == BAT_CHARGING ? "charging" : state == BAT_FULL ? "full" : "inactive");
     }
     battery_state = state;

@@ -1,0 +1,70 @@
+@import './app.tokens.less';
+
+// ── Panel theme tokens ──────────────────────────────────────────────────────
+// These CSS custom properties are the single source of truth for the panel's
+// color palette. All .module.less files reference them via var(--app-X).
+// Customize here to change the overall visual style of your panel.
+//
+// Dark mode: add a :root[theme='dark'] { } block below with overrides.
+// The Tuya App sets [theme='dark'] on :root when the user's system is in
+// dark mode; local web preview responds to prefers-color-scheme via ty-shim.
+:root {
+  // Background
+  --app-B1: #ffffff;
+  --app-B2: #f1f5f9;
+  --app-B3: #e8eff6;
+  --app-page-bg: linear-gradient(180deg, #e0f2fe 0%, #f1f5f9 36%, #f8fafc 100%);
+  --app-card-border: rgba(15, 23, 42, 0.05);
+  --app-card-shadow: 0 4rpx 16rpx rgba(11, 61, 92, 0.06);
+
+  // Text
+  --app-T1: #0f172a;
+  --app-T2: #475569;
+  --app-T3: #64748b;
+
+  // Accent
+  --app-hero-bg: linear-gradient(145deg, #082f49 0%, #0c4a6e 52%, #0284c7 100%);
+  --app-hero-sleep-bg: linear-gradient(145deg, #1e293b 0%, #334155 60%, #475569 100%);
+  --app-M1: #0284c7;
+  --app-M1-bg: #e0f2fe;
+  --app-M4: #0284c7;
+  --app-T-inverse: #ffffff;
+
+  // Text on surface - smart-ui NavBar/Icon fall back to these; without them
+  // NavBar leftText resolves to #000 and stays black in dark mode.
+  --app-B2-N1: #0f172a;
+  --app-B2-N2: #475569;
+}
+
+// ── Dark mode overrides ──────────────────────────────────────────────────────
+// Tuya App sets [theme='dark'] on :root when the user's system is dark.
+// For local web preview, ty-shim.ts mirrors prefers-color-scheme to this
+// attribute so the same CSS selector works in both environments.
+:root[theme='dark'] {
+  --app-B1: #16202e;
+  --app-B2: #0b121c;
+  --app-B3: #223044;
+  --app-page-bg: linear-gradient(180deg, #0b1a2a 0%, #0d1522 36%, #0b121c 100%);
+  --app-card-border: rgba(148, 163, 184, 0.14);
+  --app-card-shadow: 0 6rpx 20rpx rgba(0, 0, 0, 0.36);
+
+  --app-T1: #f1f5f9;
+  --app-T2: #cbd5e1;
+  --app-T3: #94a3b8;
+
+  --app-hero-bg: linear-gradient(145deg, #082f49 0%, #0c4a6e 55%, #0369a1 100%);
+  --app-hero-sleep-bg: linear-gradient(145deg, #111827 0%, #1e293b 60%, #334155 100%);
+  --app-M1: #38bdf8;
+  --app-M1-bg: rgba(56, 189, 248, 0.16);
+  --app-M4: #38bdf8;
+  --app-T-inverse: #ffffff;
+
+  --app-B2-N1: #f1f5f9;
+  --app-B2-N2: #cbd5e1;
+}
+
+// ── Global page style ────────────────────────────────────────────────────────
+page {
+  font-family: -apple-system, BlinkMacSystemFont, 'Helvetica Neue', sans-serif;
+  background-color: var(--app-B2);
+}

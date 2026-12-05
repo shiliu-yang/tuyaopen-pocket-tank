@@ -1,8 +1,8 @@
-diff --git a/src/tuya_service/tal_bluetooth/CMakeLists.txt b/src/tuya_service/tal_bluetooth/CMakeLists.txt
-index 641f6147..b9682f89 100755
---- a/src/tuya_service/tal_bluetooth/CMakeLists.txt
-+++ b/src/tuya_service/tal_bluetooth/CMakeLists.txt
-@@ -58,6 +58,12 @@ target_include_directories(${MODULE_NAME}
+diff --git a/src/system/tal_bluetooth/CMakeLists.txt b/src/system/tal_bluetooth/CMakeLists.txt
+index 641f614..7bb4eb4 100755
+--- a/src/system/tal_bluetooth/CMakeLists.txt
++++ b/src/system/tal_bluetooth/CMakeLists.txt
+@@ -58,6 +58,14 @@ target_include_directories(${MODULE_NAME}
  # list helper force-included by tal_compat.h. Keep warnings but do not fail
  # this vendored stack on them.
  target_compile_options(${MODULE_NAME} PRIVATE -Wno-error)
@@ -17,10 +17,25 @@ index 641f6147..b9682f89 100755
  
  
  ########################################
-diff --git a/src/tuya_service/tal_bluetooth/nimble/tkl_bluetooth.c b/src/tuya_service/tal_bluetooth/nimble/tkl_bluetooth.c
-index 8ccad324..d228547f 100644
---- a/src/tuya_service/tal_bluetooth/nimble/tkl_bluetooth.c
-+++ b/src/tuya_service/tal_bluetooth/nimble/tkl_bluetooth.c
+diff --git a/src/system/tal_bluetooth/nimble/host/ble_att.c b/src/system/tal_bluetooth/nimble/host/ble_att.c
+index 133900b..1981c35 100644
+--- a/src/system/tal_bluetooth/nimble/host/ble_att.c
++++ b/src/system/tal_bluetooth/nimble/host/ble_att.c
+@@ -144,10 +144,6 @@ static const struct ble_att_rx_dispatch_entry *ble_att_rx_dispatch_entry_find(ui
+         if (entry->bde_op == op) {
+             return entry;
+         }
+-
+-        if (entry->bde_op > op) {
+-            break;
+-        }
+     }
+ 
+     return NULL;
+diff --git a/src/system/tal_bluetooth/nimble/tkl_bluetooth.c b/src/system/tal_bluetooth/nimble/tkl_bluetooth.c
+index 8ccad32..d228547 100644
+--- a/src/system/tal_bluetooth/nimble/tkl_bluetooth.c
++++ b/src/system/tal_bluetooth/nimble/tkl_bluetooth.c
 @@ -478,6 +478,8 @@ static void tuya_ble_host_stack_sync_callback(void)
   * @return  SUCCESS              Initialized successfully.
   *          ERROR
@@ -41,18 +56,3 @@ index 8ccad324..d228547f 100644
          init_flag = 1;
      }
      tuya_ble_host_main_run(NULL);
-diff --git a/src/tuya_service/tal_bluetooth/nimble/host/ble_att.c b/src/tuya_service/tal_bluetooth/nimble/host/ble_att.c
-index 9c1b6d11..4e2a8a55 100644
---- a/src/tuya_service/tal_bluetooth/nimble/host/ble_att.c
-+++ b/src/tuya_service/tal_bluetooth/nimble/host/ble_att.c
-@@ -144,10 +144,6 @@ static const struct ble_att_rx_dispatch_entry *ble_att_rx_dispatch_entry_find(ui
-         if (entry->bde_op == op) {
-             return entry;
-         }
--
--        if (entry->bde_op > op) {
--            break;
--        }
-     }
- 
-     return NULL;

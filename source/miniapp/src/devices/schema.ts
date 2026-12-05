@@ -1,0 +1,88 @@
+import { keyBy } from 'lodash-es';
+import { GetSmartDeviceModelDpSchema } from '@ray-js/panel-sdk';
+
+// Mirrors the 6 Pocket Tank custom DPs on PID px6qy37idw0c92u0.
+// Re-run "Sync DPs from Cloud" / `tuyaopen-cli miniapp sync-schema` after updating DPs on the platform.
+export const deviceSchema = [
+  {
+    attr: 0,
+    canTrigger: true,
+    code: 'feed',
+    defaultRecommend: false,
+    editPermission: false,
+    executable: true,
+    id: 101,
+    mode: 'rw',
+    name: 'Feed Fish',
+    property: { type: 'bool' },
+    type: 'obj',
+  },
+  {
+    attr: 0,
+    canTrigger: true,
+    code: 'brightness',
+    defaultRecommend: false,
+    editPermission: false,
+    executable: true,
+    id: 102,
+    mode: 'rw',
+    name: 'Brightness',
+    property: { min: 5, max: 100, scale: 0, step: 5, type: 'value', unit: '%' },
+    type: 'obj',
+  },
+  {
+    attr: 0,
+    canTrigger: true,
+    code: 'sleep_mode',
+    defaultRecommend: false,
+    editPermission: false,
+    executable: true,
+    id: 103,
+    mode: 'rw',
+    name: 'Sleep Mode',
+    property: { type: 'bool' },
+    type: 'obj',
+  },
+  {
+    attr: 0,
+    canTrigger: true,
+    code: 'battery_pct',
+    defaultRecommend: false,
+    editPermission: false,
+    executable: false,
+    id: 104,
+    mode: 'ro',
+    name: 'Battery',
+    property: { min: 0, max: 100, scale: 0, step: 1, type: 'value', unit: '%' },
+    type: 'obj',
+  },
+  {
+    attr: 0,
+    canTrigger: true,
+    code: 'fish_count',
+    defaultRecommend: false,
+    editPermission: false,
+    executable: false,
+    id: 105,
+    mode: 'ro',
+    name: 'Fish Count',
+    property: { min: 0, max: 20, scale: 0, step: 1, type: 'value', unit: '' },
+    type: 'obj',
+  },
+  {
+    attr: 0,
+    canTrigger: true,
+    code: 'volume',
+    defaultRecommend: false,
+    editPermission: false,
+    executable: true,
+    id: 106,
+    mode: 'rw',
+    name: 'Volume',
+    property: { min: 0, max: 100, scale: 0, step: 5, type: 'value', unit: '%' },
+    type: 'obj',
+  },
+] as const;
+
+export const deviceSchemaMap = keyBy(deviceSchema, 'code') as GetSmartDeviceModelDpSchema<typeof deviceSchema>;
+export const lampSchemaMap = deviceSchemaMap;

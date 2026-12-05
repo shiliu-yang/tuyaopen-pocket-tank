@@ -15,13 +15,13 @@ __asm__(".pushsection .rodata.pocket_tank_sound_bank,\"a\",%progbits\n"
 extern const uint8_t pocket_tank_sound_bank_start[], pocket_tank_sound_bank_end[];
 
 #define AUDIO_FRAME_SAMPLES (SND_RATE / 50)
-#define AUDIO_DRAIN_MS 100
 
 static TDL_AUDIO_HANDLE_T speaker;
 static MUTEX_HANDLE mixer_lock;
 static SEM_HANDLE sound_ready;
 static THREAD_HANDLE speaker_thread;
 static bool ready;
+static bool close_requested;
 
 static void speaker_main(void *arg)
 {
@@ -38,10 +38,11 @@ static void speaker_main(void *arg)
         tal_mutex_unlock(mixer_lock);
 
         if (!play) {
-            if (tal_semaphore_wait(sound_ready, opened ? AUDIO_DRAIN_MS : SEM_WAIT_FOREVER) != OPRT_OK && opened) {
+            if (opened && __atomic_exchange_n(&close_requested, false, __ATOMIC_ACQ_REL)) {
                 tdl_audio_close(speaker);
                 opened = false;
             }
+            tal_semaphore_wait(sound_ready, SEM_WAIT_FOREVER);
             continue;
         }
 
@@ -49,7 +50,9 @@ static void speaker_main(void *arg)
             OPERATE_RET status = tdl_audio_open(speaker, NULL);
             if (status != OPRT_OK) {
                 PR_ERR("Pocket Tank speaker open failed: %d", status);
-                pocket_tank_audio_suspend();
+                tal_mutex_lock(mixer_lock);
+                audio_stop_all();
+                tal_mutex_unlock(mixer_lock);
                 continue;
             }
             opened = true;
@@ -57,7 +60,9 @@ static void speaker_main(void *arg)
         OPERATE_RET status = tdl_audio_play(speaker, (uint8_t *)pcm, sizeof(pcm));
         if (status != OPRT_OK) {
             PR_ERR("Pocket Tank speaker write failed: %d", status);
-            pocket_tank_audio_suspend();
+            tal_mutex_lock(mixer_lock);
+            audio_stop_all();
+            tal_mutex_unlock(mixer_lock);
             tdl_audio_close(speaker);
             opened = false;
         }
@@ -105,6 +110,9 @@ void pocket_tank_audio_play(int cue)
     if (ready) {
         tal_mutex_lock(mixer_lock);
         bool played = audio_play(cue, AUDIO_PITCH_ONE, tal_system_get_millisecond());
+        if (played) {
+            __atomic_store_n(&close_requested, false, __ATOMIC_RELEASE);
+        }
         tal_mutex_unlock(mixer_lock);
         if (played) {
             tal_semaphore_post(sound_ready);
@@ -126,6 +134,8 @@ void pocket_tank_audio_suspend(void)
     if (ready) {
         tal_mutex_lock(mixer_lock);
         audio_stop_all();
+        __atomic_store_n(&close_requested, true, __ATOMIC_RELEASE);
         tal_mutex_unlock(mixer_lock);
+        tal_semaphore_post(sound_ready);
     }
 }

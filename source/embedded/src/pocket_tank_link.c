@@ -1,4 +1,5 @@
 #include <string.h>
+#include "pocket_tank_cloud.h"
 #include "pocket_tank_experimental.h"
 
 struct cli_command {
@@ -463,6 +464,10 @@ static void send_packet(void *context, uint32_t to, const uint8_t *bytes, int si
 
 bool pocket_tank_link_start(tank_t *tank)
 {
+    if (pocket_tank_cloud_pairing_active()) {
+        PR_WARN("Tank Link paused while Tuya BLE pairing is active");
+        return false;
+    }
     const tank_ble_status_t cur = pocket_tank_link_status();
     if (cur == TANK_BLE_WAITING || cur == TANK_BLE_READY) return false;
     if (!peer_lock && tal_mutex_create_init(&peer_lock) != OPRT_OK) return false;
@@ -636,10 +641,8 @@ static void tick_auto_negotiation(tank_ble_status_t state, uint32_t now)
 
 static int cli_req; /* 1=start, 2=stop */
 
-static void cli_tanklink_cmd(char *buf, int len, int argc, char **argv)
+void pocket_tank_link_cli_exec(int argc, char *argv[])
 {
-    (void)buf;
-    (void)len;
     if (argc >= 2 && strcmp(argv[1], "start") == 0) {
         __atomic_store_n(&cli_req, 1, __ATOMIC_RELEASE);
         PR_NOTICE("Tank Link CLI: queued start");
@@ -661,6 +664,13 @@ static void cli_tanklink_cmd(char *buf, int len, int argc, char **argv)
                   (int)__atomic_load_n(&host_role, __ATOMIC_ACQUIRE), conns, ready, (unsigned)client_conn,
                   near, ble_gap_adv_active(), ble_gap_disc_active());
     }
+}
+
+static void cli_tanklink_cmd(char *buf, int len, int argc, char **argv)
+{
+    (void)buf;
+    (void)len;
+    pocket_tank_link_cli_exec(argc, argv);
 }
 
 void pocket_tank_link_cli_init(void)

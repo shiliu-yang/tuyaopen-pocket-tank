@@ -14,5 +14,8 @@ void pocket_tank_ui_calibrate_point(float *x, float *y, int quarter);
 void pocket_tank_ui_suspend(tank_t *tank);
 uint8_t pocket_tank_ui_brightness(void);
 void pocket_tank_ui_load_brightness(void);
+void pocket_tank_ui_set_brightness(uint8_t level, bool apply_panel);
+uint8_t pocket_tank_ui_volume(void);
+void pocket_tank_ui_set_volume(uint8_t level, bool play_feedback);
 
 #endif

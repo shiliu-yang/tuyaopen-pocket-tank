@@ -1,12 +1,13 @@
 #include <string.h>
 
 #include "advisor_core.h"
-#include "os/mem.h"
 #include "pocket_tank.h"
 #include "tal_api.h"
 #include "tal_hash.h"
 #include "tkl_fs.h"
 #include "tkl_memory.h"
+
+extern void *os_malloc(size_t size);
 
 #define MODEL_BYTES 7557640
 #define TOKENIZER_BYTES 737

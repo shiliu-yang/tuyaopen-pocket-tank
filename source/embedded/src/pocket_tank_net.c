@@ -3,6 +3,7 @@
 #include <string.h>
 #include <strings.h>
 #include "pocket_tank.h"
+#include "pocket_tank_cloud.h"
 #include "pocket_tank_net.h"
 #include "tal_api.h"
 #include "tal_wifi.h"
@@ -96,6 +97,10 @@ static void on_wifi_event(WF_EVENT_E event, void *context)
 static bool open_radio(void)
 {
     if (radio_on) return true;
+    if (pocket_tank_cloud_wifi_managed()) {
+        radio_on = true;
+        return true;
+    }
     if (tal_wifi_init(on_wifi_event) != OPRT_OK || tal_wifi_set_work_mode(WWM_STATION) != OPRT_OK) return false;
     radio_on = true;
     return true;
@@ -285,7 +290,7 @@ static void network_worker(void *context)
         if (task.job == JOB_NONE) continue;
         result_t next = { .status = NET_DONE };
         if (task.job == JOB_OFF) {
-            if (radio_on) {
+            if (radio_on && !pocket_tank_cloud_wifi_managed()) {
                 tal_wifi_station_disconnect();
                 tal_wifi_set_work_mode(WWM_POWERDOWN);
                 radio_on = false;

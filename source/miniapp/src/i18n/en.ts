@@ -1,0 +1,33 @@
+const en = {
+  'app.title': 'Pocket Tank',
+  'status.online': 'Online',
+  'status.offline': 'Offline',
+  'status.preview': 'Preview',
+  'hero.subtitle': 'Waveshare T5AI Smart Aquarium',
+  'hero.fish': 'Fish',
+  'hero.battery': 'Battery',
+  'hero.feedBtn': 'Feed Fish',
+  'hero.feeding': 'Feeding...',
+  'hero.fedToast': 'Dropped food pellets into the tank',
+  'hero.feedError': 'Failed to feed',
+  'section.display': 'Display & Sound',
+  'control.brightness': 'Screen Brightness',
+  'control.brightnessHint': 'Adjust AMOLED backlight level',
+  'control.presetLow': 'Low',
+  'control.presetMid': 'Medium',
+  'control.presetHigh': 'Bright',
+  'control.volume': 'Sound & Volume',
+  'control.volumeHint': 'Tap speaker icon to mute or adjust volume',
+  'control.volumeMuted': 'Muted',
+  'control.volMute': 'Mute',
+  'control.volQuiet': 'Quiet',
+  'control.volNormal': 'Normal',
+  'control.volLoud': 'Loud',
+  'control.sleep': 'Sleep Mode',
+  'control.sleepOn': 'Display is off, tap screen or toggle to wake',
+  'control.sleepOff': 'Aquarium is awake and active',
+  'control.sleepError': 'Failed to toggle sleep mode',
+} as const;
+
+export type I18nKey = keyof typeof en;
+export default en;
