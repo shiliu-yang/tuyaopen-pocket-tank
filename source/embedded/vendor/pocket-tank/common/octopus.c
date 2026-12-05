@@ -25,6 +25,10 @@ typedef struct {
 #include "esp_attr.h"
 #define OCTO_BIG_ST EXT_RAM_BSS_ATTR
 #define OCTO_BIG EXT_RAM_BSS_ATTR                    /* on a board: 27.6 KB of grids in PSRAM, never internal RAM (about 23 KB free there) */
+#elif defined(POCKET_TANK_T5AI)
+#include "tal_memory.h"
+#define OCTO_BIG_ST __attribute__((section(".psram.bss")))
+#define OCTO_BIG __attribute__((section(".psram.bss")))
 #else
 #define OCTO_BIG
 #define OCTO_BIG_ST
@@ -65,8 +69,24 @@ static OCTO_BIG_ST struct {
     /* the picture */
     octo_grid_t g; float built_t; int dirty, builds; int base_x0, base_y0; float built_x, built_y;   /* (where the picture was laid out, to carry it along between two layouts) */
 } O;
+#ifdef POCKET_TANK_T5AI
+/* Allocate the 6 large octopus grids (~83 KB) in PSRAM heap so internal SRAM stays free. */
+static uint8_t *g_tone, *g_part, *g_btone, *g_bpart, *g_ptone, *g_ppart;
+static int octo_ensure_grids(void) {
+    if (g_tone) return 1;
+    const size_t n = (size_t)OCTO_GW * OCTO_GH;
+    uint8_t *buf = tal_psram_malloc(n * 6);
+    if (!buf) return 0;
+    memset(buf, 0, n * 6);
+    g_tone = buf; g_part = buf + n; g_btone = buf + n * 2;
+    g_bpart = buf + n * 3; g_ptone = buf + n * 4; g_ppart = buf + n * 5;
+    return 1;
+}
+#else
 static OCTO_BIG uint8_t g_tone[OCTO_GW * OCTO_GH] __attribute__((aligned(4))); static OCTO_BIG uint8_t g_part[OCTO_GW * OCTO_GH] __attribute__((aligned(4)));   /* word aligned: the draw looks at four cells at a time */
 static OCTO_BIG uint8_t g_btone[OCTO_GW * OCTO_GH] __attribute__((aligned(4))); static OCTO_BIG uint8_t g_bpart[OCTO_GW * OCTO_GH] __attribute__((aligned(4)));
+static int octo_ensure_grids(void) { return 1; }
+#endif
 static OCTO_BIG octo_grid_t g_bg; static OCTO_BIG octo_pose_t g_bpose; static OCTO_BIG octo_look_t g_blk;
 
 static const float FAN[8]   = { -94, -86, -40, -24, 24, 40, 86, 94 };
@@ -379,9 +399,21 @@ static unsigned g_ab_gen, g_b_gen;                   /* the animal's generation 
 static int g_ab_moving;                               /* (tests: pictures sent to core 1 while it moved) */
 static int g_ab_n;                                    /* (tests: pictures taken up from core 1) */
 static int g_port_growth = -1;
+static int g_octo_ready;
+static void octo_ensure_state(void) {
+    if (!g_octo_ready) {
+        memset(&O, 0, sizeof O);
+        memset(&g_bg, 0, sizeof g_bg);
+        memset(&g_bpose, 0, sizeof g_bpose);
+        memset(&g_blk, 0, sizeof g_blk);
+        g_octo_ready = 1;
+    }
+}
 void octopus_proto_set(int on, int growth, float x, float floor, float xlo, float xhi) {
+    octo_ensure_state();
     memset(&O, 0, sizeof O); g_port_growth = -1; g_ab_ready = 0; g_ab_want = 0; g_ab_gen++;   /* (a picture in flight on core 1 is the old animal's: its generation no longer matches) */                       /* (the grids are the body's again: a kept portrait is gone) */
     O.on = on; if (!on) return;
+    if (!octo_ensure_grids()) { O.on = 0; return; }
     O.growth = growth < 0 ? 0 : growth > 255 ? 255 : growth; O.floor = floor; O.xlo = xlo; O.xhi = xhi; O.rs = 0x0c70u + (uint32_t)growth * 2654435761u;
     if (g_bg.tone == g_tone) { O.g.tone = g_btone; O.g.part = g_bpart; } else { O.g.tone = g_tone; O.g.part = g_part; }   /* (the picture core 1 may be writing is never the one drawn: the two buffers swap) */
     O.base_floor = O.sand_floor = floor; O.clear = 1; O.den_item = -1; O.fav = (O.rs >> 9) & 1 ? 9 : 2;                    /* it favors the castle or the volcano, by its seed */
@@ -391,16 +423,16 @@ void octopus_proto_set(int on, int growth, float x, float floor, float xlo, floa
 }
 static float g_hz;
 void octopus_set_hz(float hz) { g_hz = hz; }
-int octopus_proto_on(void) { return O.on; }
-int octopus_fav(void) { return O.fav; }
-void octopus_set_fav(int item) { O.fav = item == 9 ? 9 : 2; }      /* (a stage picks it) */
-int octopus_den_item(void) { return O.on ? O.den_item : -1; }
-void octopus_den_leave(void) { if (O.on && O.inn > 0.01f) { O.leaving = 1; O.home = 0; O.going_home = 0; O.detour = 0; } }   /* (audit SOC-2) the tank: its den is to change - out of this one first */
-float octopus_gath(void) { return O.gath; }
-float octopus_den_depth(void) { return O.on ? O.den_d : 0.0f; }
-float octopus_span(void) { float m = 0; for (int i = 0; i < 8; i++) { const float d = fabsf(O.arm[i].tip[0] - O.x); if (d > m) m = d; } return m; }   /* its widest arm tip from its middle */
-float octopus_inn(void) { return O.on ? O.inn : 0.0f; }
-float octopus_y(void) { return O.y; }
+int octopus_proto_on(void) { return g_octo_ready ? O.on : 0; }
+int octopus_fav(void) { return g_octo_ready ? O.fav : 0; }
+void octopus_set_fav(int item) { octo_ensure_state(); O.fav = item == 9 ? 9 : 2; }      /* (a stage picks it) */
+int octopus_den_item(void) { return (g_octo_ready && O.on) ? O.den_item : -1; }
+void octopus_den_leave(void) { if (g_octo_ready && O.on && O.inn > 0.01f) { O.leaving = 1; O.home = 0; O.going_home = 0; O.detour = 0; } }   /* (audit SOC-2) the tank: its den is to change - out of this one first */
+float octopus_gath(void) { return g_octo_ready ? O.gath : 0.0f; }
+float octopus_den_depth(void) { return (g_octo_ready && O.on) ? O.den_d : 0.0f; }
+float octopus_span(void) { if (!g_octo_ready || !O.on) return 0.0f; float m = 0; for (int i = 0; i < 8; i++) { const float d = fabsf(O.arm[i].tip[0] - O.x); if (d > m) m = d; } return m; }   /* its widest arm tip from its middle */
+float octopus_inn(void) { return (g_octo_ready && O.on) ? O.inn : 0.0f; }
+float octopus_y(void) { return g_octo_ready ? O.y : 0.0f; }
 /* the tank says, every tick, which opening is its den (-1: none it can have), where, and the floor inside it */
 /* the tank sends it somewhere on the sand (a look at the crab's door), and off again: a step or two back, startled (a blink, its
    body drawn in a moment), then on with its own life - home, if it has one */
@@ -468,14 +500,18 @@ void octopus_sleep(float seconds) {
    (Strato 11-21: "the same sound... those two experiences should be very similar"), so every board plays the crab's sounds */
 /* ITS PORTRAIT (the card, the shelf's jar, the shop): its picture and the point on the sand under its middle. The live body's own
    picture when it is on; else one built at rest at that size, the body left off after it */
+#ifndef POCKET_TANK_T5AI
 static OCTO_BIG uint8_t g_ptone[OCTO_GW * OCTO_GH] __attribute__((aligned(4))); static OCTO_BIG uint8_t g_ppart[OCTO_GW * OCTO_GH] __attribute__((aligned(4)));
+#endif
 static OCTO_BIG uint8_t g_obak[sizeof O];
 const octo_grid_t *octopus_portrait(int growth, int *mx, int *floor_y) {
     /* A STILL (Strato 11-22, the 1.8: "we dont need to show a live animated view of what its doing.. a still image is enough like you
        have with the crab"): one composed pose - at rest on the sand, every arm out and down - built ONCE for a size into a picture of
        its own, the live body untouched (set aside, the pose built, put back). Never what it is doing, never redrawn while a card is up */
     static octo_grid_t pg; static int pmx, pfl;
+    octo_ensure_state();
     growth = growth < 0 ? 0 : growth > 255 ? 255 : growth;
+    if (!octo_ensure_grids()) return NULL;
     if (g_port_growth != growth) {
         /* (audit FW-1) core 1 may be rastering the live animal's next picture this very frame (the card is drawn after the tank's draw sent
            it): wait for it first - its finished picture is then kept below, never thrown away by the set-aside, and the two cores never build
@@ -739,7 +775,11 @@ unsigned octopus_debug_sack_key(int qf, int qb, int qt, int qs) {
 /* (tests, octo-den 26: the picture drawn now, built again at the same pose with the sack drawn fresh: the cells that differ) */
 int octopus_debug_sack_check(void) {
     extern void octo_debug_sack_bypass(int on);
+#ifdef POCKET_TANK_T5AI
+    static uint8_t t2[OCTO_GW * OCTO_GH], p2[OCTO_GW * OCTO_GH];
+#else
     static OCTO_BIG uint8_t t2[OCTO_GW * OCTO_GH], p2[OCTO_GW * OCTO_GH];
+#endif
     if (!O.on) return 0;
     octo_grid_t g2 = O.g; g2.tone = t2; g2.part = p2;
     octo_debug_sack_bypass(1); octo_build(&g2, &O.lk, &O.pose); octo_debug_sack_bypass(0);
@@ -764,7 +804,7 @@ int octopus_async_prep(void) {
         p->eye_at[0] = O.lk.eye_at[0] * (1 - tp) + ex * tp; p->eye_at[1] = O.lk.eye_at[1] * (1 - tp) + ey * tp;
         p->far_eye[0] = O.lk.far_eye[0] * (1 - tp) + ex * tp; p->far_eye[1] = O.lk.far_eye[1] * (1 - tp) + ey * tp; }
     g_bpose = *p; g_blk = O.lk;                                       /* (core 1 reads only these copies: nothing of O while core 0 runs on) */
-    if (!g_bg.tone) { g_bg.tone = g_btone; g_bg.part = g_bpart; }
+    if (!g_bg.tone && octo_ensure_grids()) { g_bg.tone = g_btone; g_bg.part = g_bpart; }
     g_b_t = O.t; g_b_x = O.x; g_b_y = O.y; g_b_gen = g_ab_gen;
     if (O.mode != M_REST || O.dig > 0 || O.raise > 0.01f) g_ab_moving++;   /* (tests: none may go to core 1 while it moves) */
     g_ab_owed = 1;

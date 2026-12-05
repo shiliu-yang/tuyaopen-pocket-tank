@@ -11,7 +11,7 @@ extern void *os_malloc(size_t size);
 
 #define MODEL_BYTES 7557640
 #define TOKENIZER_BYTES 737
-#define SRAM_RESERVE_BYTES (24 * 1024)
+#define SRAM_RESERVE_BYTES (64 * 1024)
 
 static const uint8_t model_sha256[32] = {
     0x50, 0xbe, 0xd3, 0xe1, 0x6a, 0x6b, 0x11, 0xf3, 0x49, 0x6d, 0xde, 0x21, 0xd8, 0x78, 0x4d, 0xa9,
@@ -101,10 +101,9 @@ static void advisor_main(void *arg)
         tal_mutex_unlock(advisor_lock);
         if (goal.id < GOAL_COUNT) {
             const q4_decision_profile_t *profile = q4_model_decision_profile(advisor_core_model());
-            PR_NOTICE("Decision %u fish=%d goal=%s urgency=%.0f tokens=%d ms=%u", ++decisions, fish,
-                      GOAL_NAMES[goal.id], goal.urgency, tokens, (unsigned)elapsed);
-            PR_NOTICE("Inference %u prompt_tokens=%d output_tokens=%d prefill_ms=%u decode_ms=%u matmul_ms=%u SRAM=%d",
-                      decisions, profile->prompt_tokens, profile->output_tokens,
+            PR_NOTICE("Decision %u fish=%d goal=%s urg=%.0f tok=%d(%d+%d) ms=%u(pf=%u dc=%u mm=%u) SRAM=%d",
+                      ++decisions, fish, GOAL_NAMES[goal.id], goal.urgency, tokens,
+                      profile->prompt_tokens, profile->output_tokens, (unsigned)elapsed,
                       (unsigned)(profile->prompt_us / 1000),
                       (unsigned)(profile->continuation_us / 1000), (unsigned)(q4_prof_us[0] / 1000),
                       tkl_system_get_free_heap_size());

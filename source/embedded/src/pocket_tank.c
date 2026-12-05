@@ -4,6 +4,7 @@
 #include "board_com_api.h"
 #include "collection.h"
 #include "gift.h"
+#include "octopus.h"
 #include "pocket_tank.h"
 #include "pocket_tank_audio.h"
 #include "pocket_tank_board.h"
@@ -567,6 +568,7 @@ void pocket_tank_run(void)
             gift_attach(&tank, gifts);
         }
     }
+    octopus_proto_set(0, 0, 0, 0, 0, 0);
     tank_init(&tank, tal_system_get_random(UINT32_MAX));
     progression_boot(&tank);
     progression_shelf_settle(&tank);
@@ -701,8 +703,8 @@ void pocket_tank_run(void)
             pocket_tank_cloud_sync_state(pocket_tank_ui_brightness(), pocket_tank_ui_volume(), false, bat_pct, tank.n_fish);
         }
         if (now - last_report >= 10000) {
-            PR_NOTICE("Tank: %d fish, %u.%u fps, PSRAM free=%d", tank.n_fish, rendered / 10, rendered % 10,
-                      tal_psram_get_free_heap_size());
+            PR_NOTICE("Tank: %d fish, %u.%u fps, SRAM=%d, PSRAM=%d", tank.n_fish, rendered / 10, rendered % 10,
+                      tkl_system_get_free_heap_size(), tal_psram_get_free_heap_size());
             last_report = now;
             rendered = 0;
         }

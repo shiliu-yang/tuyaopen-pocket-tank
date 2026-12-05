@@ -21,8 +21,12 @@
 
 void pocket_tank_cloud_init(void);
 bool pocket_tank_cloud_initialized(void);
+bool pocket_tank_cloud_online(void);
+bool pocket_tank_cloud_activated(void);
 bool pocket_tank_cloud_wifi_managed(void);
 bool pocket_tank_cloud_pairing_active(void);
+bool pocket_tank_cloud_begin_pairing(void);
+void pocket_tank_cloud_stop_pairing(void);
 bool pocket_tank_cloud_ota_busy(void);
 bool pocket_tank_cloud_take_save_request(void);
 void pocket_tank_cloud_mark_saved(void);

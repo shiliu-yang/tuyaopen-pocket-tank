@@ -7,6 +7,7 @@
 #include "pocket_tank.h"
 #include "pocket_tank_audio.h"
 #include "pocket_tank_board.h"
+#include "pocket_tank_cloud.h"
 #include "pocket_tank_experimental.h"
 #include "pocket_tank_net.h"
 #include "pocket_tank_link.h"
@@ -38,6 +39,7 @@ typedef enum {
     VIEW_WIFI_MENU,
     VIEW_WIFI_FORGET,
     VIEW_LINK,
+    VIEW_CLOUD,
     VIEW_FIRMWARE,
 #if defined(TANK_ROUND)
     VIEW_BATTERY,
@@ -77,6 +79,7 @@ static uint8_t brightness = POCKET_TANK_DEFAULT_BRIGHTNESS;
 static uint8_t saved_brightness = POCKET_TANK_DEFAULT_BRIGHTNESS;
 static int display_quarter;
 static bool reset_armed;
+static bool cloud_repair_armed;
 static bool clock_applied;
 static pocket_tank_ota_offer_t ota_offer;
 static pocket_tank_ota_state_t ota_phase;
@@ -92,6 +95,7 @@ enum {
     DEVICE_BATTERY,
 #endif
     DEVICE_WIFI,
+    DEVICE_CLOUD,
     DEVICE_LINK,
     DEVICE_FIRMWARE,
     DEVICE_RESTART,
@@ -106,6 +110,7 @@ static const char *const device_rows[DEVICE_COUNT] = {
     [DEVICE_BATTERY] = "BATTERY",
 #endif
     [DEVICE_WIFI] = "WI-FI AND CLOCK",
+    [DEVICE_CLOUD] = "TUYA CLOUD",
     [DEVICE_FIRMWARE] = "FIRMWARE UPDATE",
     [DEVICE_LINK] = "TANK LINK",
     [DEVICE_RESTART] = "RESTART",
@@ -170,6 +175,7 @@ static void open_view(tank_t *tank, view_t next)
     }
     if (next == VIEW_CALIBRATION) adv_open_touch();
     if (next == VIEW_RESET) render_reset_open(RESET_PG_TANK);
+    if (next == VIEW_CLOUD) cloud_repair_armed = false;
     if (next == VIEW_SETTINGS) {
         render_settings_home();
     }
@@ -306,7 +312,11 @@ static void touch_settings(tank_t *tank, float x, float y, bool down)
         if (settings.volume != value) {
             settings.volume = value;
             pocket_tank_audio_volume(value);
-            pocket_tank_audio_play(SND_WHEEL_TICK);
+            if (value == 0) {
+                pocket_tank_audio_suspend();
+            } else {
+                pocket_tank_audio_play(SND_WHEEL_TICK);
+            }
         }
         break;
     case SET_TAP_CLOSE:
@@ -582,6 +592,9 @@ static void tap_device(tank_t *tank, float x, float y)
     case DEVICE_WIFI:
         open_view(tank, VIEW_WIFI_MENU);
         break;
+    case DEVICE_CLOUD:
+        open_view(tank, VIEW_CLOUD);
+        break;
     case DEVICE_LINK:
         if (!pocket_tank_experimental_active()) {
             if (pocket_tank_link_status() == TANK_BLE_READY) {
@@ -656,6 +669,73 @@ static void tick_ota(void)
     }
     if (ota_phase >= TANK_OTA_VERIFY && ota_phase <= TANK_OTA_READBACK) {
         ota_phase = pocket_tank_ota_poll(&ota_progress);
+    }
+}
+
+static void tap_cloud(tank_t *tank, float x, float y)
+{
+    if (!pocket_tank_cloud_initialized() || pocket_tank_cloud_online()) {
+        if (render_t5_menu_hit(x, y, 1) == 0) open_view(tank, VIEW_DEVICE);
+        return;
+    }
+    const int hit = render_t5_menu_hit(x, y, 2);
+    if (hit < 0) return;
+    if (pocket_tank_cloud_pairing_active()) {
+        if (hit == 0) {
+            pocket_tank_cloud_stop_pairing();
+            pocket_tank_audio_play(SND_CARD_CLOSE);
+        } else if (hit == 1) {
+            open_view(tank, VIEW_DEVICE);
+        }
+        return;
+    }
+    if (pocket_tank_cloud_activated()) {
+        if (cloud_repair_armed) {
+            if (hit == 0) {
+                cloud_repair_armed = false;
+                pocket_tank_link_stop();
+                if (pocket_tank_cloud_begin_pairing()) pocket_tank_audio_play(SND_CONFIRM);
+            } else if (hit == 1) {
+                cloud_repair_armed = false;
+            }
+        } else if (hit == 0) {
+            cloud_repair_armed = true;
+            pocket_tank_audio_play(SND_WHEEL_TICK);
+        } else if (hit == 1) {
+            open_view(tank, VIEW_DEVICE);
+        }
+        return;
+    }
+    if (hit == 0) {
+        pocket_tank_link_stop();
+        if (pocket_tank_cloud_begin_pairing()) pocket_tank_audio_play(SND_CONFIRM);
+    } else if (hit == 1) {
+        open_view(tank, VIEW_DEVICE);
+    }
+}
+
+static void draw_cloud(uint16_t *frame)
+{
+    if (!pocket_tank_cloud_initialized()) {
+        const char *rows[] = { "BACK" };
+        render_t5_menu(frame, TANK_W, "NO CLOUD LICENSE", rows, 1);
+    } else if (pocket_tank_cloud_online()) {
+        const char *rows[] = { "BACK" };
+        render_t5_menu(frame, TANK_W, "CLOUD CONNECTED", rows, 1);
+    } else if (pocket_tank_cloud_pairing_active()) {
+        const char *rows[] = { "STOP PAIRING", "BACK" };
+        render_t5_menu(frame, TANK_W, "PAIRING MODE", rows, 2);
+    } else if (pocket_tank_cloud_activated()) {
+        if (cloud_repair_armed) {
+            const char *rows[] = { "CONFIRM RE-PAIR", "BACK" };
+            render_t5_menu(frame, TANK_W, "RE-PAIR CLOUD?", rows, 2);
+        } else {
+            const char *rows[] = { "RE-PAIR CLOUD", "BACK" };
+            render_t5_menu(frame, TANK_W, "CLOUD OFFLINE", rows, 2);
+        }
+    } else {
+        const char *rows[] = { "START PAIRING", "BACK" };
+        render_t5_menu(frame, TANK_W, "TUYA CLOUD", rows, 2);
     }
 }
 
@@ -871,6 +951,7 @@ void pocket_tank_ui_touch(tank_t *tank, float x, float y, bool down, uint32_t no
                     }
                 }
             }
+            else if (view == VIEW_CLOUD) tap_cloud(tank, press.x, press.y);
             else if (view == VIEW_FIRMWARE) tap_firmware(tank, press.x, press.y);
             else if (view == VIEW_WIFI_MENU) tap_wifi_menu(tank, press.x, press.y);
             else if (view == VIEW_WIFI_FORGET) {
@@ -968,6 +1049,8 @@ void pocket_tank_ui_draw(tank_t *tank, uint16_t *frame)
                 render_t5_menu(frame, TANK_W, "LINK CLOSED", rows, 2);
             }
         }
+    } else if (view == VIEW_CLOUD) {
+        draw_cloud(frame);
     } else if (view == VIEW_FIRMWARE) {
         draw_firmware(frame);
     } else if (view == VIEW_WIFI_MENU) {

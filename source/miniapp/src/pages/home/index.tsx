@@ -111,7 +111,8 @@ export default function Home() {
     }
   };
 
-  const handleSleepToggle = async (next: boolean) => {
+  const handleSleepToggle = async (event: boolean | { detail?: boolean }) => {
+    const next = typeof event === 'boolean' ? event : Boolean(event?.detail);
     try {
       await actions[DP_CODES.SLEEP_MODE]?.set(next);
     } catch {
@@ -310,9 +311,10 @@ export default function Home() {
               </View>
               <Switch
                 checked={asleep}
+                disabled={!PREVIEW_MODE && !isOnline}
                 activeColor="#0ea5e9"
                 inactiveColor="rgba(148, 163, 184, 0.35)"
-                onChange={(val: boolean) => handleSleepToggle(val)}
+                onChange={handleSleepToggle}
               />
             </View>
           </View>

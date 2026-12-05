@@ -19,7 +19,7 @@
 static TUYA_FILE image;
 static uint32_t image_size, offset, flash_start;
 static uint8_t expected[32];
-static uint8_t chunk[OTA_CHUNK] __attribute__((aligned(4)));
+static uint8_t *chunk;
 static pocket_tank_ota_state_t phase;
 static mbedtls_sha256_context sha;
 static bool started;
@@ -81,6 +81,10 @@ static void close_image(void)
 {
     if (image) tkl_fclose(image);
     image = NULL;
+    if (chunk) {
+        tal_psram_free(chunk);
+        chunk = NULL;
+    }
     mbedtls_sha256_free(&sha);
 }
 
@@ -90,8 +94,14 @@ bool pocket_tank_ota_begin(const pocket_tank_ota_offer_t *offer)
     const char *path = *offer->url ? POCKET_TANK_OTA_DOWNLOAD : UPGRADE_IMAGE;
     image_size = offer->size;
     if (tkl_fgetsize(path) != (int32_t)image_size) return false;
+    chunk = tal_psram_malloc(OTA_CHUNK);
+    if (!chunk) return false;
     image = tkl_fopen(path, "rb");
-    if (!image) return false;
+    if (!image) {
+        tal_psram_free(chunk);
+        chunk = NULL;
+        return false;
+    }
     memcpy(expected, offer->sha256, sizeof(expected));
     offset = 0;
     mbedtls_sha256_init(&sha);

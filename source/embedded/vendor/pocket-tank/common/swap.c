@@ -98,6 +98,8 @@ static void unpack(swap_book_t *b, const uint8_t *buf, int len) {
 #ifdef ESP_PLATFORM
 #include "esp_attr.h"
 #define SW_BUF_RAM EXT_RAM_BSS_ATTR                      /* (on a board: PSRAM - internal RAM is tight, audit r2 R2-L19) */
+#elif defined(POCKET_TANK_T5AI)
+#define SW_BUF_RAM __attribute__((section(".psram.bss")))
 #else
 #define SW_BUF_RAM
 #endif

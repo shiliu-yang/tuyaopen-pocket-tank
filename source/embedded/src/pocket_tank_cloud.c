@@ -1,6 +1,7 @@
 #include <string.h>
 
 #include "cJSON.h"
+#include "netcfg.h"
 #include "netmgr.h"
 #if defined(ENABLE_WIFI) && (ENABLE_WIFI == 1)
 #include "netconn_wifi.h"
@@ -27,6 +28,7 @@ static bool cloud_ready;
 static bool cloud_online;
 static bool wifi_managed;
 static bool pairing_active;
+static bool local_repair;
 static bool ota_busy;
 static uint32_t ota_activity_ms;
 static bool save_requested;
@@ -171,11 +173,17 @@ static void cloud_event_handler(tuya_iot_client_t *client, tuya_event_msg_t *eve
     }
     case TUYA_EVENT_RESET:
         PR_NOTICE("Cloud device reset requested (%d)", (int)event->value.asInteger);
+        __atomic_store_n(&cloud_online, false, __ATOMIC_RELEASE);
         request_save_and_wait(2000);
         break;
     case TUYA_EVENT_RESET_COMPLETE:
-        PR_NOTICE("Cloud reset complete, rebooting");
-        tal_system_reset();
+        if (__atomic_exchange_n(&local_repair, false, __ATOMIC_ACQ_REL)) {
+            PR_NOTICE("Cloud reset complete, entering pairing mode");
+            __atomic_store_n(&pairing_active, true, __ATOMIC_RELEASE);
+        } else {
+            PR_NOTICE("Cloud reset complete, rebooting");
+            tal_system_reset();
+        }
         break;
     default:
         break;
@@ -189,6 +197,34 @@ static void cloud_worker(void *arg)
         tuya_iot_yield(&cloud_client);
         tal_system_sleep(20);
     }
+}
+
+static void cloud_ensure_netmgr(void)
+{
+#if defined(ENABLE_WIFI) && (ENABLE_WIFI == 1)
+    if (!__atomic_load_n(&wifi_managed, __ATOMIC_ACQUIRE)) {
+        netmgr_init(NETCONN_WIFI);
+        netmgr_conn_set(NETCONN_WIFI, NETCONN_CMD_NETCFG,
+                        &(netcfg_args_t){ .type = NETCFG_TUYA_BLE | NETCFG_TUYA_WIFI_AP });
+        __atomic_store_n(&wifi_managed, true, __ATOMIC_RELEASE);
+    }
+#endif
+}
+
+static bool cloud_ensure_thread(void)
+{
+    if (cloud_thread == NULL) {
+        THREAD_CFG_T config = {
+            .stackDepth = 4096,
+            .priority = THREAD_PRIO_2,
+            .thrdname = "tank_cloud",
+        };
+        if (tal_thread_create_and_start(&cloud_thread, NULL, NULL, cloud_worker, NULL, &config) != OPRT_OK) {
+            PR_ERR("Cannot start tank_cloud thread");
+            return false;
+        }
+    }
+    return true;
 }
 
 void pocket_tank_cloud_init(void)
@@ -234,22 +270,17 @@ void pocket_tank_cloud_init(void)
     }
     __atomic_store_n(&cloud_ready, true, __ATOMIC_RELEASE);
 
-#if defined(ENABLE_WIFI) && (ENABLE_WIFI == 1)
-    netmgr_init(NETCONN_WIFI);
-    netmgr_conn_set(NETCONN_WIFI, NETCONN_CMD_NETCFG,
-                    &(netcfg_args_t){ .type = NETCFG_TUYA_BLE | NETCFG_TUYA_WIFI_AP });
-    __atomic_store_n(&wifi_managed, true, __ATOMIC_RELEASE);
-#endif
+    /* Only auto-connect when the device is already bound to Tuya Cloud.
+     * Unbound devices stay offline until the user explicitly taps TUYA CLOUD -> START PAIRING. */
+    if (!tuya_iot_activated(&cloud_client)) {
+        PR_NOTICE("Cloud standby (unbound, PID=%s ver=%s): tap TUYA CLOUD to pair",
+                  TUYA_PRODUCT_ID, PROJECT_VERSION);
+        return;
+    }
 
+    cloud_ensure_netmgr();
     tuya_iot_start(&cloud_client);
-
-    THREAD_CFG_T config = {
-        .stackDepth = 4096,
-        .priority = THREAD_PRIO_2,
-        .thrdname = "tank_cloud",
-    };
-    if (tal_thread_create_and_start(&cloud_thread, NULL, NULL, cloud_worker, NULL, &config) != OPRT_OK) {
-        PR_ERR("Cannot start tank_cloud thread");
+    if (!cloud_ensure_thread()) {
         return;
     }
     PR_NOTICE("Cloud OTA ready: PID=%s version=%s", TUYA_PRODUCT_ID, PROJECT_VERSION);
@@ -260,6 +291,16 @@ bool pocket_tank_cloud_initialized(void)
     return __atomic_load_n(&cloud_ready, __ATOMIC_ACQUIRE);
 }
 
+bool pocket_tank_cloud_online(void)
+{
+    return __atomic_load_n(&cloud_online, __ATOMIC_ACQUIRE);
+}
+
+bool pocket_tank_cloud_activated(void)
+{
+    return __atomic_load_n(&cloud_ready, __ATOMIC_ACQUIRE) && tuya_iot_activated(&cloud_client);
+}
+
 bool pocket_tank_cloud_wifi_managed(void)
 {
     return __atomic_load_n(&wifi_managed, __ATOMIC_ACQUIRE);
@@ -268,6 +309,62 @@ bool pocket_tank_cloud_wifi_managed(void)
 bool pocket_tank_cloud_pairing_active(void)
 {
     return __atomic_load_n(&pairing_active, __ATOMIC_ACQUIRE);
+}
+
+bool pocket_tank_cloud_begin_pairing(void)
+{
+    if (!pocket_tank_cloud_initialized()) {
+        PR_WARN("Cloud pairing unavailable: not initialized");
+        return false;
+    }
+    if (__atomic_load_n(&cloud_online, __ATOMIC_ACQUIRE)) {
+        PR_NOTICE("Cloud pairing ignored: already connected to Tuya Cloud");
+        return false;
+    }
+    if (__atomic_load_n(&pairing_active, __ATOMIC_ACQUIRE)) {
+        return true;
+    }
+    cloud_ensure_netmgr();
+    if (tuya_iot_activated(&cloud_client)) {
+        PR_NOTICE("Cloud offline: resetting activation to re-pair");
+        __atomic_store_n(&local_repair, true, __ATOMIC_RELEASE);
+        if (tuya_iot_reset(&cloud_client) != OPRT_OK || !cloud_ensure_thread()) {
+            __atomic_store_n(&local_repair, false, __ATOMIC_RELEASE);
+            return false;
+        }
+        __atomic_store_n(&pairing_active, true, __ATOMIC_RELEASE);
+        return true;
+    }
+    if (tuya_iot_start(&cloud_client) != OPRT_OK) {
+        PR_WARN("Cloud pairing start failed (state=%u)", (unsigned)cloud_client.state);
+        return false;
+    }
+    if (!cloud_ensure_thread()) {
+        return false;
+    }
+    __atomic_store_n(&pairing_active, true, __ATOMIC_RELEASE);
+    PR_NOTICE("Cloud pairing started by user");
+    return true;
+}
+
+void pocket_tank_cloud_stop_pairing(void)
+{
+    if (!pocket_tank_cloud_initialized() || !__atomic_load_n(&pairing_active, __ATOMIC_ACQUIRE)) {
+        return;
+    }
+    __atomic_store_n(&local_repair, false, __ATOMIC_RELEASE);
+    netcfg_stop(NETCFG_STOP_ALL_CFG_MODULE);
+    tuya_iot_stop(&cloud_client);
+    if (cloud_client.token_get.sem) {
+        cloud_client.token_get.result = OPRT_COM_ERROR;
+        tal_semaphore_post(cloud_client.token_get.sem);
+    }
+    const uint32_t start = tal_system_get_millisecond();
+    while (cloud_client.state != 0 && tal_system_get_millisecond() - start < 400u) {
+        tal_system_sleep(20);
+    }
+    __atomic_store_n(&pairing_active, false, __ATOMIC_RELEASE);
+    PR_NOTICE("Cloud pairing stopped by user");
 }
 
 bool pocket_tank_cloud_ota_busy(void)
@@ -362,10 +459,11 @@ void pocket_tank_cloud_print_status(void)
 {
     tuya_iot_license_t lic = { 0 };
     const bool has_lic = tuya_authorize_read(&lic) == OPRT_OK;
-    PR_NOTICE("Cloud: pid=%s ver=%s ready=%d online=%d pairing=%d wifi_mgr=%d ota_busy=%d auth=%s",
+    PR_NOTICE("Cloud: pid=%s ver=%s ready=%d activated=%d online=%d pairing=%d wifi_mgr=%d ota_busy=%d auth=%s",
               TUYA_PRODUCT_ID[0] ? TUYA_PRODUCT_ID : "(none)",
               PROJECT_VERSION,
               (int)pocket_tank_cloud_initialized(),
+              (int)pocket_tank_cloud_activated(),
               (int)__atomic_load_n(&cloud_online, __ATOMIC_ACQUIRE),
               (int)pocket_tank_cloud_pairing_active(),
               (int)pocket_tank_cloud_wifi_managed(),
@@ -379,7 +477,11 @@ void pocket_tank_cloud_start(void)
         PR_WARN("Cloud not initialized (check PID/license)");
         return;
     }
+    cloud_ensure_netmgr();
     tuya_iot_start(&cloud_client);
+    if (!cloud_ensure_thread()) {
+        return;
+    }
     PR_NOTICE("Cloud client started");
 }
 

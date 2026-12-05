@@ -51,6 +51,16 @@ static void cmd_cloud(int argc, char *argv[])
         PR_NOTICE("Cloud CLI: queued tank save");
         return;
     }
+    if (argc >= 2 && strcmp(argv[1], "pair") == 0) {
+        pocket_tank_link_stop();
+        const bool ok = pocket_tank_cloud_begin_pairing();
+        PR_NOTICE("Cloud CLI: pair -> %s", ok ? "started" : "ignored/failed");
+        return;
+    }
+    if (argc >= 2 && strcmp(argv[1], "stop") == 0) {
+        pocket_tank_cloud_stop_pairing();
+        return;
+    }
     pocket_tank_cloud_print_status();
 }
 
@@ -98,7 +108,7 @@ static const cli_cmd_t s_app_cli_cmds[] = {
     { .name = "reset",    .help = "reset tuya cloud pairing",                  .func = cmd_reset },
     { .name = "start",    .help = "start tuya cloud client",                   .func = cmd_start },
     { .name = "stop",     .help = "stop tuya cloud client",                    .func = cmd_stop },
-    { .name = "cloud",    .help = "cloud [status|save] - show cloud/OTA info", .func = cmd_cloud },
+    { .name = "cloud",    .help = "cloud [status|pair|stop|save]",             .func = cmd_cloud },
     { .name = "tank",     .help = "tank <info|save|sleep|bright <5-100>>",     .func = cmd_tank },
     { .name = "tanklink", .help = "tanklink [start|stop|status]",              .func = cmd_tanklink },
 };

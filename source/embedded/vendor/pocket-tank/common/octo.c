@@ -29,6 +29,8 @@ int64_t octo_prof[8];
 #ifdef ESP_PLATFORM
 #include "esp_attr.h"
 #define OCTO_TAB EXT_RAM_BSS_ATTR      /* (on a board these three tables, 1.4 KB, are in PSRAM: internal RAM has about 23 KB free) */
+#elif defined(POCKET_TANK_T5AI)
+#define OCTO_TAB __attribute__((section(".psram.bss")))
 #else
 #define OCTO_TAB
 #endif

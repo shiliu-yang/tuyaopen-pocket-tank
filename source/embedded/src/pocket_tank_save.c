@@ -2,6 +2,7 @@
 #include <limits.h>
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 
 #include "pocket_tank.h"
 #include "progression.h"
@@ -12,6 +13,102 @@
 #define SAVE_MAGIC 0x31535450u
 #define SAVE_MAX_BYTES 16384u
 #define BRIGHTNESS_KV_KEY "tank_brightness"
+#define SAVE_DIR_CACHE_MAX 64u
+#define SAVE_DIR_NAME_MAX 44u
+
+#if defined(POCKET_TANK_T5AI)
+#define SAVE_CACHE_RAM __attribute__((section(".psram.bss")))
+#else
+#define SAVE_CACHE_RAM
+#endif
+
+static SAVE_CACHE_RAM char save_dir_names[SAVE_DIR_CACHE_MAX][SAVE_DIR_NAME_MAX];
+static unsigned save_dir_count;
+static bool save_dir_scanned;
+static bool save_dir_complete;
+
+static const char *path_basename(const char *path)
+{
+    const char *slash = strrchr(path, '/');
+    return slash ? slash + 1 : path;
+}
+
+static void save_dir_scan_once(void)
+{
+    if (save_dir_scanned) return;
+    save_dir_scanned = true;
+    save_dir_count = 0;
+    save_dir_complete = false;
+
+    char dir_path[64];
+    size_t len = strlen(POCKET_TANK_FOLDER);
+    if (len == 0 || len >= sizeof(dir_path)) return;
+    memcpy(dir_path, POCKET_TANK_FOLDER, len + 1);
+    while (len > 1 && dir_path[len - 1] == '/') dir_path[--len] = '\0';
+
+    TUYA_DIR dir = NULL;
+    if (tkl_dir_open(dir_path, &dir) != 0 || !dir) return;
+
+    TUYA_FILEINFO info = NULL;
+    bool overflow = false;
+    while (tkl_dir_read(dir, &info) == 0) {
+        const char *name = NULL;
+        if (tkl_dir_name(info, &name) != 0 || !name || !name[0]) continue;
+        const size_t nlen = strlen(name);
+        if (nlen >= SAVE_DIR_NAME_MAX) {
+            overflow = true;
+            continue;
+        }
+        if (save_dir_count < SAVE_DIR_CACHE_MAX) {
+            memcpy(save_dir_names[save_dir_count++], name, nlen + 1);
+        } else {
+            overflow = true;
+        }
+    }
+    tkl_dir_close(dir);
+    save_dir_complete = !overflow;
+}
+
+static bool save_dir_maybe_exists(const char *path)
+{
+    save_dir_scan_once();
+    if (!save_dir_complete) return true;
+    const char *base = path_basename(path);
+    for (unsigned i = 0; i < save_dir_count; ++i) {
+        if (strcasecmp(save_dir_names[i], base) == 0) return true;
+    }
+    return false;
+}
+
+static void save_dir_note_added(const char *path)
+{
+    if (!save_dir_complete) return;
+    const char *base = path_basename(path);
+    for (unsigned i = 0; i < save_dir_count; ++i) {
+        if (strcasecmp(save_dir_names[i], base) == 0) return;
+    }
+    const size_t nlen = strlen(base);
+    if (save_dir_count < SAVE_DIR_CACHE_MAX && nlen < SAVE_DIR_NAME_MAX) {
+        memcpy(save_dir_names[save_dir_count++], base, nlen + 1);
+    } else {
+        save_dir_complete = false;
+    }
+}
+
+static void save_dir_note_removed(const char *path)
+{
+    if (!save_dir_complete) return;
+    const char *base = path_basename(path);
+    for (unsigned i = 0; i < save_dir_count; ++i) {
+        if (strcasecmp(save_dir_names[i], base) == 0) {
+            if (i + 1 < save_dir_count) {
+                memcpy(save_dir_names[i], save_dir_names[save_dir_count - 1], SAVE_DIR_NAME_MAX);
+            }
+            --save_dir_count;
+            return;
+        }
+    }
+}
 
 bool pocket_tank_kv_init(void)
 {
@@ -82,6 +179,9 @@ static bool read_snapshot(const char *key, unsigned slot, void *buffer, size_t c
 {
     char path[96];
     snapshot_path(path, sizeof(path), key, slot);
+    if (!save_dir_maybe_exists(path)) {
+        return false;
+    }
     TUYA_FILE file = tkl_fopen(path, "rb");
     if (file == NULL) {
         return false;
@@ -142,6 +242,10 @@ bool persist_port_blob_load(const char *key, void *buffer, size_t capacity, size
 
 static bool snapshot_exists(const char *path, BOOL_T *exists)
 {
+    if (!save_dir_maybe_exists(path)) {
+        *exists = false;
+        return true;
+    }
     errno = 0;
     const int result = tkl_fs_is_exist(path, exists);
     return result == OPRT_OK || result == T5_FAT_NO_FILE || (result < 0 && errno == ENOENT);
@@ -180,6 +284,7 @@ bool persist_port_blob_save(const char *key, const void *buffer, size_t length)
         PR_ERR("Snapshot write failed: %s", path);
         return false;
     }
+    save_dir_note_added(path);
     if (strcmp(key, "tank") == 0) {
         PR_NOTICE("Saved tank generation %u (%u bytes)", (unsigned)header.generation, (unsigned)length);
     }
@@ -193,7 +298,12 @@ bool persist_port_blob_forget(const char *key)
         char path[96];
         snapshot_path(path, sizeof(path), key, slot);
         BOOL_T exists = false;
-        if (!snapshot_exists(path, &exists) || (exists && tkl_fs_remove(path) != 0)) success = false;
+        if (!snapshot_exists(path, &exists)) {
+            success = false;
+        } else if (exists) {
+            if (tkl_fs_remove(path) != 0) success = false;
+            else save_dir_note_removed(path);
+        }
     }
     return success;
 }

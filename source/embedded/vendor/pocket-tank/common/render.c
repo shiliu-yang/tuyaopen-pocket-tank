@@ -19293,12 +19293,20 @@ void render_breed_card(const tank_t *t, uint16_t *fb, int stride) {
 
 #if defined(POCKET_TANK_T5AI)
 #define T5_MENU_WIDTH 248
-#define T5_MENU_HEIGHT 34
-#define T5_MENU_SPACING 42
+
+static int t5_menu_height(int n)
+{
+    return n > 8 ? 31 : 34;
+}
+
+static int t5_menu_spacing(int n)
+{
+    return n > 8 ? 38 : 42;
+}
 
 static int t5_menu_y(int n)
 {
-    return (TANK_H - n * T5_MENU_SPACING) / 2 + 15;
+    return (TANK_H - n * t5_menu_spacing(n)) / 2 + 16;
 }
 
 void render_t5_menu(uint16_t *fb, int stride, const char *title, const char *const *rows, int n)
@@ -19306,18 +19314,22 @@ void render_t5_menu(uint16_t *fb, int stride, const char *title, const char *con
     ctx_t c = ctx_full(fb, stride, 1.0f);
     rect_fill(&c, 0, 0, TANK_W, TANK_H, MSP_INK);
     const int y = t5_menu_y(n);
-    draw_text(&c, (TANK_W - text_w(title, 3)) / 2, y - 38, 3, 0xffffff, title);
+    const int spacing = t5_menu_spacing(n);
+    const int height = t5_menu_height(n);
+    draw_text(&c, (TANK_W - text_w(title, 3)) / 2, y - (n > 8 ? 34 : 38), 3, 0xffffff, title);
     for (int i = 0; i < n; ++i) {
-        if (rows[i]) button(&c, (TANK_W - T5_MENU_WIDTH) / 2, y + i * T5_MENU_SPACING,
-                            T5_MENU_WIDTH, T5_MENU_HEIGHT, 0x1c2f36, MSP_TEAL, rows[i], 2);
+        if (rows[i]) button(&c, (TANK_W - T5_MENU_WIDTH) / 2, y + i * spacing,
+                            T5_MENU_WIDTH, height, 0x1c2f36, MSP_TEAL, rows[i], 2);
     }
 }
 
 int render_t5_menu_hit(float x, float y, int n)
 {
     if (x < (TANK_W - T5_MENU_WIDTH) / 2 || x >= (TANK_W + T5_MENU_WIDTH) / 2) return -1;
+    const int spacing = t5_menu_spacing(n);
+    const int height = t5_menu_height(n);
     y -= t5_menu_y(n);
-    if (y < 0 || y >= n * T5_MENU_SPACING || (int)y % T5_MENU_SPACING >= T5_MENU_HEIGHT) return -1;
-    return (int)y / T5_MENU_SPACING;
+    if (y < 0 || y >= n * spacing || (int)y % spacing >= height) return -1;
+    return (int)y / spacing;
 }
 #endif
