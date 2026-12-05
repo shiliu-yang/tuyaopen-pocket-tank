@@ -21,7 +21,7 @@ set_source_files_properties(${APP_PATH}/src/pocket_tank_audio.c PROPERTIES
     OBJECT_DEPENDS "${POCKET_TANK_SOUND_BANK}"
 )
 set(POCKET_TANK_SOURCES
-    tank.c advisor.c render.c backgrounds.c icons.c icons4.c progression.c setup.c
+    tank.c advisor.c render.c backgrounds.c icons.c icons4.c vicons.c progression.c setup.c
     audio.c notice.c sounds.c battery.c update.c wifi_nets.c advanced.c shelf.c
     boot_show.c passport.c link.c tank_link.c collection.c gift.c sdgift.c swap.c
     jelly.c octo.c octopus.c school.c piranha_spike.c lib_thumbs.c lib_pics.c xt_notice.c

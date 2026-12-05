@@ -1,6 +1,6 @@
 # pocket-tank
 
-本地移植 [Pocket Tank v0.4.3](https://github.com/mediacutlet/pocket-tank/releases/tag/v0.4.3)（`17cd335`）。同一套源码支持 TUYA_T5AI_BOARD 的 3.5 英寸屏、Waveshare T5‑E1‑Touch‑AMOLED‑1.75 圆屏、NiceMCU T5 2.8 英寸 IPS，以及 ATK_T5AI_MINI_BOARD 7 英寸 RGB（MD0700R）。上游源码及非商业许可证见 `source/embedded/vendor/pocket-tank/`。
+本地移植 [Pocket Tank v0.4.4](https://github.com/mediacutlet/pocket-tank/releases/tag/v0.4.4)（`7cd249c`）。同一套源码支持 TUYA_T5AI_BOARD 的 3.5 英寸屏、Waveshare T5‑E1‑Touch‑AMOLED‑1.75 圆屏、NiceMCU T5 2.8 英寸 IPS，以及 ATK_T5AI_MINI_BOARD 7 英寸 RGB（MD0700R）。上游源码及非商业许可证见 `source/embedded/vendor/pocket-tank/`。
 
 ## 构建与上板
 
@@ -42,7 +42,7 @@ git -C "$sdk/platform/T5AI" apply \
 
 SDIO 挂载沿用 SDK 的 `examples/peripherals/sd`。四块板共用 SD 卡上的模型和 tokenizer，各自保存鱼缸状态和设置。微雪板、NiceMCU 和 ATK 板的存档分别以 `save-round-`、`save-nicemcu-`、`save-atk-` 开头。
 
-1. 将 `source/embedded/build/sd-card/pocket-tank/` 整个目录复制到 FAT32 microSD 根目录。两份二进制也可从 [上游固定版本](https://github.com/mediacutlet/pocket-tank/tree/v0.4.3/model/out) 获取。
+1. 将 `source/embedded/build/sd-card/pocket-tank/` 整个目录复制到 FAT32 microSD 根目录。两份二进制也可从 [上游固定版本](https://github.com/mediacutlet/pocket-tank/tree/v0.4.4/model/out) 获取。
 2. 用 Windows `tyutool_cli.exe list-ports --json` 确认目标板的端口，然后烧录相应的 `*_QIO_*.bin`。涂鸦板和微雪板的 CH342 A 口用于烧录及应用串口 CLI（`115200`），B 口以 `460800` 观察系统日志。NiceMCU 和 ATK_T5AI_MINI_BOARD 共用同一个 USB 串口（ATK 需在板载开关上切换烧录/日志），烧录前先关闭串口监视。
    也可以在 Chrome 或 Edge 打开 [TuyaOpen Web Serial](https://www.tuyaopen.ai/tools/web-serial)，选择 T5AI、板卡的下载串口和对应的 QIO 包。
 3. 插卡启动。首次开缸按向导配置两条鱼，滑动字母轮或点箭头取名，再摆放气泡柱。已有存档会继续加载，未完成的开缸向导会重新显示。
