@@ -606,12 +606,10 @@ void pocket_tank_run(void)
         if (req_vol >= 0 && req_vol <= 100) {
             pocket_tank_ui_set_volume((uint8_t)req_vol, !asleep);
         }
-        if (pocket_tank_cloud_take_feed_request() && !experimental && !update_busy) {
-            tank_feed(&tank, TANK_W * 0.5f, 3);
-            pocket_tank_cloud_report_fed();
-        }
+        const bool cloud_feed = pocket_tank_cloud_take_feed_request();
         const int req_sleep = pocket_tank_cloud_take_sleep_request();
-        const bool cloud_sleep_toggle = (req_sleep == 0 && asleep) || (req_sleep == 1 && !asleep);
+        const bool feed_wake = cloud_feed && asleep && !experimental && !update_busy;
+        const bool cloud_sleep_toggle = (req_sleep == 0 && asleep) || (req_sleep == 1 && !asleep) || feed_wake;
 #if defined(TANK_ROUND)
         if (pocket_tank_board_poweroff_requested() && !update_busy) {
             if (asleep && !experimental) {
@@ -656,6 +654,12 @@ void pocket_tank_run(void)
                 PR_NOTICE("Tank asleep, touch screen or press " WAKE_KEY " to wake");
             }
             asleep = !asleep;
+        }
+        if (cloud_feed) {
+            if (!asleep && !experimental && !update_busy) {
+                tank_feed(&tank, TANK_W * 0.5f, 3);
+            }
+            pocket_tank_cloud_report_fed();
         }
         if (asleep) {
             int bat_pct = -1, bat_mv = 0, bat_state = 0;

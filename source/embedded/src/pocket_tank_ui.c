@@ -597,6 +597,7 @@ static void tap_device(tank_t *tank, float x, float y)
         break;
     case DEVICE_LINK:
         if (!pocket_tank_experimental_active()) {
+            pocket_tank_cloud_stop_pairing();
             if (pocket_tank_link_status() == TANK_BLE_READY) {
                 pocket_tank_link_open();
             } else {
@@ -644,6 +645,7 @@ static void start_ota(tank_t *tank)
         return;
     }
     pocket_tank_link_stop();
+    pocket_tank_cloud_stop_pairing();
     if (ota_offer.url[0]) {
         ota_downloading = pocket_tank_net_download(&ota_offer);
         if (!ota_downloading) ota_problem = "CHECK SAVED WI-FI";
@@ -694,6 +696,7 @@ static void tap_cloud(tank_t *tank, float x, float y)
             if (hit == 0) {
                 cloud_repair_armed = false;
                 pocket_tank_link_stop();
+                progression_save(tank);
                 if (pocket_tank_cloud_begin_pairing()) pocket_tank_audio_play(SND_CONFIRM);
             } else if (hit == 1) {
                 cloud_repair_armed = false;
@@ -792,6 +795,7 @@ static void tap_wifi_menu(tank_t *tank, float x, float y)
 #endif
         clock_applied = false;
         pocket_tank_link_stop();
+        pocket_tank_cloud_stop_pairing();
         open_view(tank, VIEW_NETWORK);
         update_begin_clock(percent, charging, hit == 1);
     } else if (hit == 2) {

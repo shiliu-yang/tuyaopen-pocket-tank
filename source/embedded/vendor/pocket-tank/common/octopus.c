@@ -438,8 +438,8 @@ float octopus_y(void) { return g_octo_ready ? O.y : 0.0f; }
    body drawn in a moment), then on with its own life - home, if it has one */
 void octopus_debug_put(float x, int lane) { if (!O.on) return; O.lane = lane; O.base_floor = O.sand_floor + 4.0f * lane; O.floor = O.base_floor; place(clampf(x, O.xlo, O.xhi)); }   /* (tests: set down there, in that lane) */
 void octopus_debug_state(char *b, int n) { snprintf(b, n, "gh %d ah %d det %d beh %d clear %d fs %d fsx %.0f fsclr %.0f goal %.0f think %.1f vis %d rival %.0f", O.going_home, O.after_home, O.detour, O.behind, O.clear, O.front_shelter, (double)O.fs_x, (double)O.fs_clear, (double)O.goal_x, (double)O.think, O.visiting, (double)O.rival_x); }
-int  octopus_bound(void) { return O.on && (O.going_home || O.after_home || O.visiting || O.home || O.detour); }   /* on its way somewhere it must go (home, a look at the door) */
-int  octopus_idle(void) { return O.on && O.mode == M_REST && O.inn < 0.01f && !O.going_home && !O.home && O.dig <= 0 && O.find <= 0 && O.raise < 0.02f && !O.find_now; }
+int  octopus_bound(void) { return g_octo_ready && O.on && (O.going_home || O.after_home || O.visiting || O.home || O.detour); }   /* on its way somewhere it must go (home, a look at the door) */
+int  octopus_idle(void) { return g_octo_ready && O.on && O.mode == M_REST && O.inn < 0.01f && !O.going_home && !O.home && O.dig <= 0 && O.find <= 0 && O.raise < 0.02f && !O.find_now; }
 void octopus_goto(float x) {
     if (!octopus_idle()) return;
     O.goal_x = clampf(x, O.xlo, O.xhi);
@@ -475,10 +475,10 @@ void octopus_den(int item, float x, float floor_y, int front, float half, int fl
     O.den_item = item; O.clear = floor_clear;
     if (item >= 0) { O.den_x = clampf(x, O.xlo, O.xhi); O.den_floor = floor_y; O.den_front = front; O.den_half = half; O.den_open = item == 2 ? 26.0f : 26.0f; }   /* (the castle's arch and the volcano's cave: 26 px either side of the middle) */
 }
-int octopus_lane_front(void) { return O.on && O.lane; }
+int octopus_lane_front(void) { return g_octo_ready && O.on && O.lane; }
 /* A FIND: the tank says each tick whether the keeper is here and whether the crab has a coin up; a tap on it or its coin takes it */
-void octopus_presence(int here, int crab_coin) { O.present = here; O.crab_coin = crab_coin; }
-int octopus_found(void) { return O.found; }
+void octopus_presence(int here, int crab_coin) { if (!g_octo_ready) return; O.present = here; O.crab_coin = crab_coin; }
+int octopus_found(void) { return g_octo_ready ? O.found : 0; }
 /* it grew (the tank's saved growth, 0..255 here): its look rebuilt at the new size where it stands - nothing else of it changes */
 void octopus_grow(int growth) {
     growth = growth < 0 ? 0 : growth > 255 ? 255 : growth;
@@ -531,22 +531,22 @@ const octo_grid_t *octopus_portrait(int growth, int *mx, int *floor_y) {
     *mx = pmx; *floor_y = pfl;
     return &pg;
 }
-int octopus_cue(void) { const int c = O.cue; O.cue = 0; return c; }
-float octopus_find_left(void) { return O.on ? O.find : 0.0f; }
-float octopus_digging(void) { return O.on ? O.dig : 0.0f; }
+int octopus_cue(void) { if (!g_octo_ready) return 0; const int c = O.cue; O.cue = 0; return c; }
+float octopus_find_left(void) { return (g_octo_ready && O.on) ? O.find : 0.0f; }
+float octopus_digging(void) { return (g_octo_ready && O.on) ? O.dig : 0.0f; }
 int octopus_coin(float *x, float *y) {                              /* where its coin is, held up (0: none up yet) */
-    if (!O.on || O.find <= 0 || O.raise < 0.6f) return 0;
+    if (!g_octo_ready || !O.on || O.find <= 0 || O.raise < 0.6f) return 0;
     const int N = O.lk.N; const float *P = O.pose.arm[1].P;
     *x = P[2 * (N - 1)] + 1.0f; *y = P[2 * (N - 1) + 1] - 9.0f; return 1;
 }
 /* a tap lands on it (its body's circle, reaching up as the crab's does: a floor tap reads high on the 1.8) */
 int octopus_hit(float x, float y) {
-    if (!O.on || O.hide) return 0;
+    if (!g_octo_ready || !O.on || O.hide) return 0;
     const float bx = x - O.x, by = y - (O.y - 28.0f * 0.5f * O.lk.sz);
     return bx * bx + by * by <= 34.0f * 34.0f * O.lk.sz;
 }
 /* its next find's wait, for the tank to keep across a shelving or a swap: 0 while it digs or holds one up (due again at once) */
-float octopus_find_wait(void) { return !O.on ? -1.0f : (O.find > 0 || O.dig > 0 || O.find_now) ? 0.0f : O.find_cool; }
+float octopus_find_wait(void) { return (!g_octo_ready || !O.on) ? -1.0f : (O.find > 0 || O.dig > 0 || O.find_now) ? 0.0f : O.find_cool; }
 void octopus_set_find_wait(float s) { if (O.on) O.find_cool = s < 0 ? 0 : s; }
 /* its sand dollar taken from its card (COLLECT): wherever the finger is */
 int octopus_take(void) {
@@ -562,12 +562,12 @@ int octopus_tap(float x, float y) {
     O.find = 0; O.found++; O.cue |= 2; O.find_cool = 9000.0f + rnd() * 3600.0f;   /* taken: the next in 2.5 to 3.5 hours */
     return 5;                                                         /* sand dollars (the prototype only counts them: nothing is paid or saved yet) */
 }
-float octopus_camo(void) { return O.on ? O.camo : 0.0f; }            /* 0 its own colours .. 1 matched */
-void octopus_night(int night) { O.night = night; }                  /* (the light is off: nothing to match, and it is out and about) */
-float octopus_reach(void) { return O.lk.L * 1.1f; }
-float octopus_mlen(void) { return O.lk.m_len; }
-float octopus_floor(void) { return O.floor; }
-int octopus_from_behind(void) { return O.on && O.behind; }           /* it went into a den IN FRONT from behind the piece: inside, it comes forward out of the dark */
+float octopus_camo(void) { return (g_octo_ready && O.on) ? O.camo : 0.0f; }            /* 0 its own colours .. 1 matched */
+void octopus_night(int night) { if (!g_octo_ready) return; O.night = night; }                  /* (the light is off: nothing to match, and it is out and about) */
+float octopus_reach(void) { return g_octo_ready ? O.lk.L * 1.1f : 0.0f; }
+float octopus_mlen(void) { return g_octo_ready ? O.lk.m_len : 0.0f; }
+float octopus_floor(void) { return g_octo_ready ? O.floor : 0.0f; }
+int octopus_from_behind(void) { return g_octo_ready && O.on && O.behind; }           /* it went into a den IN FRONT from behind the piece: inside, it comes forward out of the dark */
 void octopus_hide(int hide) { O.hide = hide; }                      /* (a test's: not drawn, living on) */
 float octopus_x(void) { return O.x; }
 float octopus_size(void) { return O.lk.sz; }
@@ -589,7 +589,7 @@ void octopus_cmd(int what, int dir) {                                  /* the si
 static void step(float dt);
 void octopus_think(int on) { O.think = on ? 2.0f : 1e9f; }
 void octopus_tick(float dt) {
-    if (!O.on) return;
+    if (!g_octo_ready || !O.on) return;
     if (dt > 0.05f) dt = 0.05f;
     const int sub = (int)(dt / 0.0125f) + 1;                          /* (its springs were tuned on short steps) */
     dt /= (float)sub;
@@ -792,7 +792,7 @@ int octopus_debug_async_takes(void) { const int n = g_ab_n; g_ab_n = 0; return n
 /* (core 0, after this frame's draw, before the frame is sent) the next picture's pose, laid out here - cheap; its raster asked of
    core 1. 1: a build is owed (call octopus_async_build there, then wait for it before the next tick) */
 int octopus_async_prep(void) {
-    if (!g_async || !O.on || O.hide || !g_ab_want || g_ab_owed || g_ab_ready) return 0;
+    if (!g_octo_ready || !g_async || !O.on || O.hide || !g_ab_want || g_ab_owed || g_ab_ready) return 0;
     g_ab_want = 0;
     octo_pose_t *p = &O.pose;
     p->x = O.x; p->y = O.y; p->theta = O.theta; p->rest_theta = rest_theta(); p->squeeze = O.squeeze; p->puff = O.puff; p->droop = O.droop; p->t = O.t; p->blink = O.blink; p->floor = O.floor;
@@ -819,7 +819,7 @@ void octopus_async_build(void) {                      /* (core 1) the raster, in
     g_ab_owed = 0; g_ab_ready = 1;
 }
 const octo_grid_t *octopus_grid(void) {
-    if (!O.on || O.hide) return NULL;
+    if (!g_octo_ready || !O.on || O.hide) return NULL;
     int moving = O.mode != M_REST || fabsf(O.vy) > 1.0f || O.blink > 0;
     for (int i = 0; i < 8 && !moving; i++) moving = O.arm[i].mv || O.arm[i].freev > 0;
     for (int i = 0; i < 8 && !moving; i++) moving = O.arm[i].sw;

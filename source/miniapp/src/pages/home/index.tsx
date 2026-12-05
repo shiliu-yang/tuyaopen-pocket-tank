@@ -42,6 +42,8 @@ export default function Home() {
   const fishCount = useProps((p) => p[DP_CODES.FISH_COUNT] as number | undefined);
 
   const [feeding, setFeeding] = useState(false);
+  const [dragBrightness, setDragBrightness] = useState<number | null>(null);
+  const [dragVolume, setDragVolume] = useState<number | null>(null);
   const feedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastVolumeRef = useRef<number>(60);
 
@@ -55,10 +57,13 @@ export default function Home() {
 
   const deviceName = PREVIEW_MODE ? t('app.title') : (devInfo?.name || t('app.title'));
   const isOnline = PREVIEW_MODE ? true : !!devInfo?.isOnline;
+  const controlsDisabled = !PREVIEW_MODE && !isOnline;
 
   const brightness = typeof brightnessVal === 'number' ? Math.max(5, Math.min(100, brightnessVal)) : 80;
   const volume = typeof volumeVal === 'number' ? Math.max(0, Math.min(100, volumeVal)) : 60;
-  const volumeIcon = volume === 0 ? SpeakerMute : volume <= 50 ? SpeakerWaveLow : SpeakerWaveLoud;
+  const displayBrightness = dragBrightness !== null ? dragBrightness : brightness;
+  const displayVolume = dragVolume !== null ? dragVolume : volume;
+  const volumeIcon = displayVolume === 0 ? SpeakerMute : displayVolume <= 50 ? SpeakerWaveLow : SpeakerWaveLoud;
   const asleep = !!sleepMode;
   const battery = typeof batteryPct === 'number' ? Math.max(0, Math.min(100, batteryPct)) : (PREVIEW_MODE ? 82 : 0);
   const fish = typeof fishCount === 'number' ? fishCount : (PREVIEW_MODE ? 2 : 0);
@@ -89,12 +94,26 @@ export default function Home() {
     }
   };
 
+  const handleBrightnessPreview = (val: number) => {
+    if (controlsDisabled) return;
+    setDragBrightness(Math.max(5, Math.min(100, Math.round(val))));
+  };
+
   const handleBrightnessChange = (val: number) => {
+    setDragBrightness(null);
+    if (controlsDisabled) return;
     const clamped = Math.max(5, Math.min(100, Math.round(val)));
     actions[DP_CODES.BRIGHTNESS]?.set(clamped);
   };
 
+  const handleVolumePreview = (val: number) => {
+    if (controlsDisabled) return;
+    setDragVolume(Math.max(0, Math.min(100, Math.round(val))));
+  };
+
   const handleVolumeChange = (val: number) => {
+    setDragVolume(null);
+    if (controlsDisabled) return;
     const clamped = Math.max(0, Math.min(100, Math.round(val)));
     if (clamped > 0) {
       lastVolumeRef.current = clamped;
@@ -103,8 +122,9 @@ export default function Home() {
   };
 
   const handleToggleMute = () => {
-    if (volume > 0) {
-      lastVolumeRef.current = volume;
+    if (controlsDisabled) return;
+    if (displayVolume > 0) {
+      lastVolumeRef.current = displayVolume;
       handleVolumeChange(0);
     } else {
       handleVolumeChange(lastVolumeRef.current || 60);
@@ -204,7 +224,7 @@ export default function Home() {
                 <Text className={styles.cardTitle}>{t('control.brightness')}</Text>
                 <Text className={styles.cardHint}>{t('control.brightnessHint')}</Text>
               </View>
-              <Text className={styles.brightnessValue}>{brightness}%</Text>
+              <Text className={styles.brightnessValue}>{displayBrightness}%</Text>
             </View>
 
             <View className={styles.sliderWrap}>
@@ -213,6 +233,7 @@ export default function Home() {
                 min={5}
                 max={100}
                 step={5}
+                disabled={controlsDisabled}
                 maxTrackHeight="8px"
                 maxTrackColor="rgba(148, 163, 184, 0.28)"
                 minTrackHeight="8px"
@@ -221,17 +242,18 @@ export default function Home() {
                 thumbHeight="24px"
                 thumbColor="#ffffff"
                 thumbBoxShadowStyle="0 4px 12px rgba(2,132,199,0.28)"
+                onChange={handleBrightnessPreview}
                 onAfterChange={handleBrightnessChange}
               />
             </View>
 
             <View className={styles.presetRow}>
               {BRIGHTNESS_PRESETS.map((preset) => {
-                const active = Math.abs(brightness - preset.value) <= 5;
+                const active = Math.abs(displayBrightness - preset.value) <= 5;
                 return (
                   <View
                     key={preset.value}
-                    className={`${styles.presetBtn} ${active ? styles.presetBtnActive : ''}`}
+                    className={`${styles.presetBtn} ${active ? styles.presetBtnActive : ''} ${controlsDisabled ? styles.presetBtnDisabled : ''}`}
                     onClick={() => handleBrightnessChange(preset.value)}
                   >
                     <Text className={`${styles.presetText} ${active ? styles.presetTextActive : ''}`}>
@@ -245,11 +267,11 @@ export default function Home() {
 
           <View className={styles.card}>
             <View className={styles.cardHeader}>
-              <View className={styles.cardIcon} onClick={handleToggleMute}>
+              <View className={`${styles.cardIcon} ${controlsDisabled ? styles.presetBtnDisabled : ''}`} onClick={handleToggleMute}>
                 <Icon
                   name={volumeIcon}
                   size="36rpx"
-                  color={volume === 0 ? '#94a3b8' : '#0ea5e9'}
+                  color={displayVolume === 0 ? '#94a3b8' : '#0ea5e9'}
                 />
               </View>
               <View className={styles.cardMetaGroup}>
@@ -257,7 +279,7 @@ export default function Home() {
                 <Text className={styles.cardHint}>{t('control.volumeHint')}</Text>
               </View>
               <Text className={styles.brightnessValue}>
-                {volume === 0 ? t('control.volumeMuted') : `${volume}%`}
+                {displayVolume === 0 ? t('control.volumeMuted') : `${displayVolume}%`}
               </Text>
             </View>
 
@@ -267,6 +289,7 @@ export default function Home() {
                 min={0}
                 max={100}
                 step={5}
+                disabled={controlsDisabled}
                 maxTrackHeight="8px"
                 maxTrackColor="rgba(148, 163, 184, 0.28)"
                 minTrackHeight="8px"
@@ -275,6 +298,7 @@ export default function Home() {
                 thumbHeight="24px"
                 thumbColor="#ffffff"
                 thumbBoxShadowStyle="0 4px 12px rgba(2,132,199,0.28)"
+                onChange={handleVolumePreview}
                 onAfterChange={handleVolumeChange}
               />
             </View>
@@ -282,11 +306,11 @@ export default function Home() {
             <View className={styles.presetRow}>
               {VOLUME_PRESETS.map((preset) => {
                 const active =
-                  preset.value === 0 ? volume === 0 : volume > 0 && Math.abs(volume - preset.value) <= 5;
+                  preset.value === 0 ? displayVolume === 0 : displayVolume > 0 && Math.abs(displayVolume - preset.value) <= 5;
                 return (
                   <View
                     key={preset.value}
-                    className={`${styles.presetBtn} ${active ? styles.presetBtnActive : ''}`}
+                    className={`${styles.presetBtn} ${active ? styles.presetBtnActive : ''} ${controlsDisabled ? styles.presetBtnDisabled : ''}`}
                     onClick={() => handleVolumeChange(preset.value)}
                   >
                     <Text className={`${styles.presetText} ${active ? styles.presetTextActive : ''}`}>

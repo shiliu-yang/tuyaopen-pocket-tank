@@ -113,12 +113,12 @@ static void cloud_event_handler(tuya_iot_client_t *client, tuya_event_msg_t *eve
         break;
     case TUYA_EVENT_BINDED_NOTIFY:
     case TUYA_EVENT_ACTIVATE_SUCCESSED:
+        PR_NOTICE("Cloud activated (event=%d)", (int)event->id);
+        break;
     case TUYA_EVENT_MQTT_CONNECTED:
         __atomic_store_n(&pairing_active, false, __ATOMIC_RELEASE);
-        if (event->id == TUYA_EVENT_MQTT_CONNECTED) {
-            __atomic_store_n(&cloud_online, true, __ATOMIC_RELEASE);
-            __atomic_store_n(&state_force_sync, true, __ATOMIC_RELEASE);
-        }
+        __atomic_store_n(&cloud_online, true, __ATOMIC_RELEASE);
+        __atomic_store_n(&state_force_sync, true, __ATOMIC_RELEASE);
         PR_NOTICE("Cloud connected (event=%d)", (int)event->id);
         break;
     case TUYA_EVENT_DP_RECEIVE_OBJ: {
@@ -174,7 +174,9 @@ static void cloud_event_handler(tuya_iot_client_t *client, tuya_event_msg_t *eve
     case TUYA_EVENT_RESET:
         PR_NOTICE("Cloud device reset requested (%d)", (int)event->value.asInteger);
         __atomic_store_n(&cloud_online, false, __ATOMIC_RELEASE);
-        request_save_and_wait(2000);
+        if (!__atomic_load_n(&local_repair, __ATOMIC_ACQUIRE)) {
+            request_save_and_wait(2000);
+        }
         break;
     case TUYA_EVENT_RESET_COMPLETE:
         if (__atomic_exchange_n(&local_repair, false, __ATOMIC_ACQ_REL)) {
@@ -335,6 +337,10 @@ bool pocket_tank_cloud_begin_pairing(void)
         __atomic_store_n(&pairing_active, true, __ATOMIC_RELEASE);
         return true;
     }
+    if (cloud_client.token_get.sem) {
+        while (tal_semaphore_wait(cloud_client.token_get.sem, 0) == OPRT_OK) {
+        }
+    }
     if (tuya_iot_start(&cloud_client) != OPRT_OK) {
         PR_WARN("Cloud pairing start failed (state=%u)", (unsigned)cloud_client.state);
         return false;
@@ -355,12 +361,12 @@ void pocket_tank_cloud_stop_pairing(void)
     __atomic_store_n(&local_repair, false, __ATOMIC_RELEASE);
     netcfg_stop(NETCFG_STOP_ALL_CFG_MODULE);
     tuya_iot_stop(&cloud_client);
-    if (cloud_client.token_get.sem) {
+    if (cloud_client.binding != NULL && cloud_client.token_get.sem) {
         cloud_client.token_get.result = OPRT_COM_ERROR;
         tal_semaphore_post(cloud_client.token_get.sem);
     }
     const uint32_t start = tal_system_get_millisecond();
-    while (cloud_client.state != 0 && tal_system_get_millisecond() - start < 400u) {
+    while (cloud_client.state != 0 && tal_system_get_millisecond() - start < 1200u) {
         tal_system_sleep(20);
     }
     __atomic_store_n(&pairing_active, false, __ATOMIC_RELEASE);
