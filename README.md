@@ -1,5 +1,7 @@
 # pocket-tank
 
+> 普通用户请直接查看 **[使用手册（docs/USER_GUIDE.md）](docs/USER_GUIDE.md)**（涵盖开机准备、养鱼操作、手机 App 配网与远程控制、多缸蓝牙联机、云端 OTA 与常见问题）。
+
 本地移植 [Pocket Tank v0.4.4](https://github.com/mediacutlet/pocket-tank/releases/tag/v0.4.4)（`7cd249c`）。同一套源码支持 TUYA_T5AI_BOARD 的 3.5 英寸屏、Waveshare T5‑E1‑Touch‑AMOLED‑1.75 圆屏、NiceMCU T5 2.8 英寸 IPS，以及 ATK_T5AI_MINI_BOARD 7 英寸 RGB（MD0700R）。上游源码及非商业许可证见 `source/embedded/vendor/pocket-tank/`。
 
 ## 构建与上板
