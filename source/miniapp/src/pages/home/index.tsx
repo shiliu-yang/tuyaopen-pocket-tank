@@ -42,18 +42,43 @@ export default function Home() {
   const fishCount = useProps((p) => p[DP_CODES.FISH_COUNT] as number | undefined);
 
   const [feeding, setFeeding] = useState(false);
+  const [sleepBusy, setSleepBusy] = useState(false);
   const [dragBrightness, setDragBrightness] = useState<number | null>(null);
   const [dragVolume, setDragVolume] = useState<number | null>(null);
+  const [pendingBrightness, setPendingBrightness] = useState<number | null>(null);
+  const [pendingVolume, setPendingVolume] = useState<number | null>(null);
   const feedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const brightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const volTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastVolumeRef = useRef<number>(60);
 
   useEffect(() => {
     return () => {
-      if (feedTimerRef.current) {
-        clearTimeout(feedTimerRef.current);
-      }
+      if (feedTimerRef.current) clearTimeout(feedTimerRef.current);
+      if (brightTimerRef.current) clearTimeout(brightTimerRef.current);
+      if (volTimerRef.current) clearTimeout(volTimerRef.current);
     };
   }, []);
+
+  useEffect(() => {
+    if (pendingBrightness !== null && typeof brightnessVal === 'number' && brightnessVal === pendingBrightness) {
+      setPendingBrightness(null);
+      if (brightTimerRef.current) {
+        clearTimeout(brightTimerRef.current);
+        brightTimerRef.current = null;
+      }
+    }
+  }, [brightnessVal, pendingBrightness]);
+
+  useEffect(() => {
+    if (pendingVolume !== null && typeof volumeVal === 'number' && volumeVal === pendingVolume) {
+      setPendingVolume(null);
+      if (volTimerRef.current) {
+        clearTimeout(volTimerRef.current);
+        volTimerRef.current = null;
+      }
+    }
+  }, [volumeVal, pendingVolume]);
 
   const deviceName = PREVIEW_MODE ? t('app.title') : (devInfo?.name || t('app.title'));
   const isOnline = PREVIEW_MODE ? true : !!devInfo?.isOnline;
@@ -61,10 +86,11 @@ export default function Home() {
 
   const brightness = typeof brightnessVal === 'number' ? Math.max(5, Math.min(100, brightnessVal)) : 80;
   const volume = typeof volumeVal === 'number' ? Math.max(0, Math.min(100, volumeVal)) : 60;
-  const displayBrightness = dragBrightness !== null ? dragBrightness : brightness;
-  const displayVolume = dragVolume !== null ? dragVolume : volume;
+  const displayBrightness = dragBrightness ?? pendingBrightness ?? brightness;
+  const displayVolume = dragVolume ?? pendingVolume ?? volume;
   const volumeIcon = displayVolume === 0 ? SpeakerMute : displayVolume <= 50 ? SpeakerWaveLow : SpeakerWaveLoud;
   const asleep = !!sleepMode;
+  const hasBattery = PREVIEW_MODE || typeof batteryPct === 'number';
   const battery = typeof batteryPct === 'number' ? Math.max(0, Math.min(100, batteryPct)) : (PREVIEW_MODE ? 82 : 0);
   const fish = typeof fishCount === 'number' ? fishCount : (PREVIEW_MODE ? 2 : 0);
 
@@ -75,7 +101,7 @@ export default function Home() {
       : t('status.offline');
 
   const handleFeed = async () => {
-    if (feeding) return;
+    if (controlsDisabled || feeding) return;
     setFeeding(true);
     try {
       await actions[DP_CODES.FEED]?.set(true);
@@ -99,11 +125,23 @@ export default function Home() {
     setDragBrightness(Math.max(5, Math.min(100, Math.round(val))));
   };
 
-  const handleBrightnessChange = (val: number) => {
+  const handleBrightnessChange = async (val: number) => {
     setDragBrightness(null);
     if (controlsDisabled) return;
     const clamped = Math.max(5, Math.min(100, Math.round(val)));
-    actions[DP_CODES.BRIGHTNESS]?.set(clamped);
+    setPendingBrightness(clamped);
+    if (brightTimerRef.current) clearTimeout(brightTimerRef.current);
+    brightTimerRef.current = setTimeout(() => {
+      setPendingBrightness(null);
+    }, 2000);
+    try {
+      await actions[DP_CODES.BRIGHTNESS]?.set(clamped);
+    } catch {
+      setPendingBrightness(null);
+      if (typeof ty !== 'undefined' && ty.showToast) {
+        ty.showToast({ title: t('control.brightnessError'), icon: 'error' });
+      }
+    }
   };
 
   const handleVolumePreview = (val: number) => {
@@ -111,14 +149,26 @@ export default function Home() {
     setDragVolume(Math.max(0, Math.min(100, Math.round(val))));
   };
 
-  const handleVolumeChange = (val: number) => {
+  const handleVolumeChange = async (val: number) => {
     setDragVolume(null);
     if (controlsDisabled) return;
     const clamped = Math.max(0, Math.min(100, Math.round(val)));
     if (clamped > 0) {
       lastVolumeRef.current = clamped;
     }
-    actions[DP_CODES.VOLUME]?.set(clamped);
+    setPendingVolume(clamped);
+    if (volTimerRef.current) clearTimeout(volTimerRef.current);
+    volTimerRef.current = setTimeout(() => {
+      setPendingVolume(null);
+    }, 2000);
+    try {
+      await actions[DP_CODES.VOLUME]?.set(clamped);
+    } catch {
+      setPendingVolume(null);
+      if (typeof ty !== 'undefined' && ty.showToast) {
+        ty.showToast({ title: t('control.volumeError'), icon: 'error' });
+      }
+    }
   };
 
   const handleToggleMute = () => {
@@ -132,13 +182,17 @@ export default function Home() {
   };
 
   const handleSleepToggle = async (event: boolean | { detail?: boolean }) => {
+    if (controlsDisabled || sleepBusy) return;
     const next = typeof event === 'boolean' ? event : Boolean(event?.detail);
+    setSleepBusy(true);
     try {
       await actions[DP_CODES.SLEEP_MODE]?.set(next);
     } catch {
       if (typeof ty !== 'undefined' && ty.showToast) {
         ty.showToast({ title: t('control.sleepError'), icon: 'error' });
       }
+    } finally {
+      setSleepBusy(false);
     }
   };
 
@@ -185,10 +239,14 @@ export default function Home() {
 
             <View className={styles.statTile}>
               <View className={styles.statIconWrap}>
-                <Icon name={Bolt} size="32rpx" color={battery <= 20 ? '#fca5a5' : '#86efac'} />
+                <Icon
+                  name={Bolt}
+                  size="32rpx"
+                  color={!hasBattery ? '#94a3b8' : battery <= 20 ? '#fca5a5' : '#86efac'}
+                />
               </View>
               <View className={styles.statTextGroup}>
-                <Text className={styles.statValue}>{battery}%</Text>
+                <Text className={styles.statValue}>{hasBattery ? `${battery}%` : '--'}</Text>
                 <Text className={styles.statLabel}>{t('hero.battery')}</Text>
               </View>
             </View>
@@ -229,7 +287,7 @@ export default function Home() {
 
             <View className={styles.sliderWrap}>
               <Slider
-                value={brightness}
+                value={displayBrightness}
                 min={5}
                 max={100}
                 step={5}
@@ -285,7 +343,7 @@ export default function Home() {
 
             <View className={styles.sliderWrap}>
               <Slider
-                value={volume}
+                value={displayVolume}
                 min={0}
                 max={100}
                 step={5}
@@ -335,7 +393,7 @@ export default function Home() {
               </View>
               <Switch
                 checked={asleep}
-                disabled={!PREVIEW_MODE && !isOnline}
+                disabled={controlsDisabled || sleepBusy}
                 activeColor="#0ea5e9"
                 inactiveColor="rgba(148, 163, 184, 0.35)"
                 onChange={handleSleepToggle}

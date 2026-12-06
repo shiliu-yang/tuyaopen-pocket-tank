@@ -633,6 +633,10 @@ bool pocket_tank_ui_update_busy(void)
 
 static void start_ota(tank_t *tank)
 {
+    if (pocket_tank_cloud_ota_busy()) {
+        ota_problem = "CLOUD UPDATE BUSY";
+        return;
+    }
 #if defined(TANK_ROUND)
     int percent, mv, state;
     if (pocket_tank_board_battery(&percent, &mv, &state) && !BAT_ON_POWER(state) && percent < 50) {
@@ -757,9 +761,7 @@ static void tap_firmware(tank_t *tank, float x, float y)
         }
         return;
     }
-    pocket_tank_ota_cancel();
-    if (ota_phase >= TANK_OTA_WRITE) ota_phase = TANK_OTA_RESTART_REQUIRED;
-    else ota_phase = TANK_OTA_IDLE;
+    ota_phase = pocket_tank_ota_cancel();
     open_view(tank, VIEW_DEVICE);
 }
 
@@ -805,25 +807,31 @@ static void tap_wifi_menu(tank_t *tank, float x, float y)
     }
 }
 
+void pocket_tank_ui_apply_utc(tank_t *tank, int64_t utc)
+{
+    if (utc <= 0) return;
+    const int64_t previous = clock_port_now_unix();
+    const int64_t saved = progression_loaded_unix();
+    if (previous > 0) progression_clock_rebase(tank, utc);
+    if (pocket_tank_clock_set(utc)) {
+        if (!pocket_tank_experimental_active() && previous == 0 && saved > 0 && utc > saved) {
+            int64_t elapsed = utc - saved;
+            if (elapsed > PROGRESSION_SLEEP_CAP_S) elapsed = PROGRESSION_SLEEP_CAP_S;
+            progression_slept(tank, (float)elapsed);
+            progression_woke(tank);
+        }
+        progression_save(tank);
+        PR_NOTICE("Tank clock synced");
+    }
+}
+
 static void tick_network(tank_t *tank, float dt)
 {
     update_tick(dt);
     const int64_t utc = pocket_tank_net_utc();
     if (!clock_applied && utc > 0 && strcmp(update_message_title(), "CLOCK SYNCED") == 0) {
         clock_applied = true;
-        const int64_t previous = clock_port_now_unix();
-        const int64_t saved = progression_loaded_unix();
-        if (previous > 0) progression_clock_rebase(tank, utc);
-        if (pocket_tank_clock_set(utc)) {
-            if (previous == 0 && saved > 0 && utc > saved) {
-                int64_t elapsed = utc - saved;
-                if (elapsed > PROGRESSION_SLEEP_CAP_S) elapsed = PROGRESSION_SLEEP_CAP_S;
-                progression_slept(tank, (float)elapsed);
-                progression_woke(tank);
-            }
-            progression_save(tank);
-            PR_NOTICE("Tank clock synced");
-        }
+        pocket_tank_ui_apply_utc(tank, utc);
     }
     if (!update_active()) open_view(tank, VIEW_WIFI_MENU);
 }

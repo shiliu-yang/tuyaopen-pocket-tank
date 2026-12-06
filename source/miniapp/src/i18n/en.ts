@@ -27,6 +27,8 @@ const en = {
   'control.sleepOn': 'Display is off, tap screen or toggle to wake',
   'control.sleepOff': 'Aquarium is awake and active',
   'control.sleepError': 'Failed to toggle sleep mode',
+  'control.brightnessError': 'Failed to update brightness',
+  'control.volumeError': 'Failed to update volume',
 } as const;
 
 export type I18nKey = keyof typeof en;

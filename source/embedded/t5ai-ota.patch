@@ -35,10 +35,76 @@ index ea19b4de..0c0aff8e 100644
  }
 \ No newline at end of file
 diff --git a/tuyaos/tuyaos_adapter/src/system/tkl_ota.c b/tuyaos/tuyaos_adapter/src/system/tkl_ota.c
-index 0c0126c9..e3bdc1b0 100755
+index 0c0126c9..1e9b03f9 100755
 --- a/tuyaos/tuyaos_adapter/src/system/tkl_ota.c
 +++ b/tuyaos/tuyaos_adapter/src/system/tkl_ota.c
-@@ -461,7 +461,8 @@ OPERATE_RET tkl_ota_end_notify(BOOL_T reset)
+@@ -150,13 +150,13 @@ OPERATE_RET tkl_ota_flash_erase(uint32_t addr, uint32_t size, void* arg)
+     bk_printf("tkl_ota_flash_erase:%x %d, %d\r\n",address, param, real_size);
+     tkl_watchdog_refresh();
+     //tkl_flash_set_protect(FALSE);
+-    tkl_flash_erase(address, real_size);//这里的擦除的size 是否需要改为：off_size+len_v_to_p(size)
++    const OPERATE_RET ret = tkl_flash_erase(address, real_size);//这里的擦除的size 是否需要改为：off_size+len_v_to_p(size)
+     //tkl_flash_set_protect(TRUE);
+     tkl_watchdog_refresh();
+ 
+-    bk_printf("tkl_ota_flash_erase:<<-\r\n");
++    bk_printf("tkl_ota_flash_erase:<<- (%d)\r\n", ret);
+ 
+-    return OPRT_OK;
++    return ret == OPRT_OK ? OPRT_OK : OPRT_OS_ADAPTER_OTA_PROCESS_FAILED;
+ 
+ }
+ 
+@@ -260,9 +260,13 @@ OPERATE_RET tkl_ota_flash_write(uint32_t addr, uint8_t *buf, uint32_t len, void*
+     }else {
+         tkl_watchdog_refresh();
+         //tkl_flash_set_protect(FALSE);
+-        tkl_flash_write(addr, buf, len);
++        const OPERATE_RET ret = tkl_flash_write(addr, buf, len);
+         //tkl_flash_set_protect(TRUE);
+         tkl_watchdog_refresh();
++        if (ret != OPRT_OK) {
++            bk_printf("Write patch failed: %d\r\n", ret);
++            return OPRT_OS_ADAPTER_OTA_PROCESS_FAILED;
++        }
+     }
+ 
+     return OPRT_OK;
+@@ -414,7 +418,10 @@ OPERATE_RET tkl_ota_data_process(TUYA_OTA_DATA_T *pack, uint32_t* remain_len)
+         }
+ 
+         bk_printf("start_addr:%x\r\n",pack->start_addr);
+-        tkl_ota_flash_write(pack->start_addr, pack->data, pack->len, (void *)&flash_area);
++        if (tkl_ota_flash_write(pack->start_addr, pack->data, pack->len, (void *)&flash_area) != OPRT_OK) {
++            *remain_len = pack->len;
++            return OPRT_OS_ADAPTER_OTA_PROCESS_FAILED;
++        }
+         ug_proc->recv_data_cnt += pack->len;
+         *remain_len = 0;
+ 
+@@ -438,11 +445,19 @@ OPERATE_RET tkl_ota_data_process(TUYA_OTA_DATA_T *pack, uint32_t* remain_len)
+                 return ret;
+             }
+ 
+-            tkl_ota_flash_erase(pack->start_addr, ug_proc->bin_len, (void *)&flash_area);
++            if (tkl_ota_flash_erase(pack->start_addr, ug_proc->bin_len, (void *)&flash_area) != OPRT_OK) {
++                tkl_fist_flag = 0;
++                *remain_len = pack->len;
++                return OPRT_OS_ADAPTER_OTA_PROCESS_FAILED;
++            }
+             write_addr = pack->start_addr;
+         }
+         flash_area = PATCH_AREA;
+-        tkl_ota_flash_write(write_addr, pack->data, pack->len, (void *)&flash_area);
++        if (tkl_ota_flash_write(write_addr, pack->data, pack->len, (void *)&flash_area) != OPRT_OK) {
++            tkl_fist_flag = 0;
++            *remain_len = pack->len;
++            return OPRT_OS_ADAPTER_OTA_PROCESS_FAILED;
++        }
+         write_addr += pack->len;
+         *remain_len = 0;
+     }
+@@ -461,7 +476,8 @@ OPERATE_RET tkl_ota_end_notify(BOOL_T reset)
  {
      tkl_fist_flag = 0;
  

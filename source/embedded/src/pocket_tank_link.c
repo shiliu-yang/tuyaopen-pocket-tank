@@ -59,7 +59,7 @@ static uint16_t remote_value, remote_end, remote_cccd;
 static link_star_t host_star;
 static tank_ble_status_t status;
 static link_auto_phase_t auto_phase;
-static bool initiated, host_role, connected_once;
+static bool initiated, host_role, connected_once, restart_pending;
 static bool host_want_adv, join_want_disc;
 static uint32_t started_ms, phase_deadline_ms, touch_ms, host_adv_retry_at, join_disc_retry_at;
 static uint32_t local_uid;
@@ -174,11 +174,15 @@ static void notify_targets(const uint16_t *targets, int count, const uint8_t *by
 
 static int got_subscription(uint16_t conn, const struct ble_gatt_error *error, struct ble_gatt_attr *attr, void *arg)
 {
-    (void)conn;
     (void)attr;
     (void)arg;
     PR_NOTICE("Tank Link got_subscription conn=%u status=%d", conn, error->status);
-    report_status(error->status == 0 ? TANK_BLE_READY : TANK_BLE_FAILED);
+    if (error->status == 0) {
+        report_status(TANK_BLE_READY);
+    } else {
+        report_status(TANK_BLE_FAILED);
+        ble_gap_terminate(conn, BLE_ERR_REM_USER_CONN_TERM);
+    }
     return 0;
 }
 
@@ -198,6 +202,7 @@ static int got_descriptor(uint16_t conn, const struct ble_gatt_error *error, uin
     if (rc != 0) {
         PR_WARN("Tank Link got_descriptor failed conn=%u st=%d cccd=%u rc=%d", conn, error->status, remote_cccd, rc);
         report_status(TANK_BLE_FAILED);
+        ble_gap_terminate(conn, BLE_ERR_REM_USER_CONN_TERM);
     }
     return 0;
 }
@@ -216,6 +221,7 @@ static int got_characteristic(uint16_t conn, const struct ble_gatt_error *error,
     if (rc != 0) {
         PR_WARN("Tank Link got_chr failed conn=%u st=%d val=%u rc=%d", conn, error->status, remote_value, rc);
         report_status(TANK_BLE_FAILED);
+        ble_gap_terminate(conn, BLE_ERR_REM_USER_CONN_TERM);
     }
     return 0;
 }
@@ -237,6 +243,7 @@ static int got_service(uint16_t conn, const struct ble_gatt_error *error, const 
     if (rc != 0) {
         PR_WARN("Tank Link got_svc failed conn=%u st=%d end=%u rc=%d", conn, error->status, remote_end, rc);
         report_status(TANK_BLE_FAILED);
+        ble_gap_terminate(conn, BLE_ERR_REM_USER_CONN_TERM);
     }
     return 0;
 }
@@ -250,6 +257,7 @@ static int got_mtu(uint16_t conn, const struct ble_gatt_error *error, uint16_t m
     if (rc != 0) {
         PR_WARN("Tank Link got_mtu failed conn=%u st=%d mtu=%u rc=%d", conn, error->status, mtu, rc);
         report_status(TANK_BLE_FAILED);
+        ble_gap_terminate(conn, BLE_ERR_REM_USER_CONN_TERM);
     } else {
         PR_NOTICE("Tank Link got_mtu ok conn=%u mtu=%u", conn, mtu);
     }
@@ -302,6 +310,7 @@ static int gap_event(struct ble_gap_event *event, void *arg)
         const uint16_t h = event->disconnect.conn.conn_handle;
         int ready_n = 0, conn_n = 0;
         bool was_host_conn = false;
+        bool was_client_conn = false;
         if (peer_lock) tal_mutex_lock(peer_lock);
         if (link_star_remove(&host_star, h)) {
             was_host_conn = true;
@@ -309,12 +318,13 @@ static int gap_event(struct ble_gap_event *event, void *arg)
             conn_n = link_star_conn_count(&host_star);
         } else if (client_conn == h) {
             client_conn = POCKET_TANK_LINK_HANDLE_NONE;
+            was_client_conn = true;
         }
         if (peer_lock) tal_mutex_unlock(peer_lock);
         PR_NOTICE("Tank Link DISCONNECT conn=%u reason=%d host=%d ready=%d conns=%d st=%d",
                   h, event->disconnect.reason, was_host_conn, ready_n, conn_n, (int)pocket_tank_link_status());
 
-        if (pocket_tank_link_status() != TANK_BLE_OFF) {
+        if (pocket_tank_link_status() != TANK_BLE_OFF && !__atomic_load_n(&restart_pending, __ATOMIC_ACQUIRE)) {
             if (was_host_conn) {
                 if (ready_n > 0) {
                     __atomic_store_n(&host_want_adv, true, __ATOMIC_RELEASE);
@@ -324,7 +334,7 @@ static int gap_event(struct ble_gap_event *event, void *arg)
                     __atomic_store_n(&auto_phase, AUTO_ADV, __ATOMIC_RELEASE);
                     __atomic_store_n(&host_want_adv, true, __ATOMIC_RELEASE);
                 }
-            } else if (!__atomic_load_n(&host_role, __ATOMIC_ACQUIRE)) {
+            } else if (was_client_conn) {
                 report_status(TANK_BLE_FAILED);
             }
         }
@@ -462,6 +472,47 @@ static void send_packet(void *context, uint32_t to, const uint8_t *bytes, int si
     }
 }
 
+static bool begin_negotiation(tank_t *tank)
+{
+    if (!engine) {
+        engine = tal_psram_malloc(link_size());
+        if (!engine) return false;
+        const link_host_t callbacks = tank_link_host(tank, send_packet);
+        link_init(engine, tank->uid, &callbacks, tal_system_get_random(UINT32_MAX), tal_system_get_millisecond());
+    }
+    local_uid = tank->uid;
+    if (!initiated) {
+        if (tkl_ble_stack_init(TKL_BLE_ROLE_SERVER | TKL_BLE_ROLE_CLIENT) != OPRT_OK ||
+            ble_att_set_preferred_mtu(LINK_ATT_MTU) != 0) {
+            PR_ERR("Tank Link BLE stack init failed");
+            return false;
+        }
+        initiated = true;
+    }
+    rx_clear();
+    remote_value = remote_end = remote_cccd = 0;
+    host_adv_retry_at = join_disc_retry_at = 0;
+    __atomic_store_n(&restart_pending, false, __ATOMIC_RELEASE);
+    __atomic_store_n(&connected_once, false, __ATOMIC_RELEASE);
+    __atomic_store_n(&host_want_adv, false, __ATOMIC_RELEASE);
+    __atomic_store_n(&join_want_disc, false, __ATOMIC_RELEASE);
+    __atomic_store_n(&host_role, false, __ATOMIC_RELEASE);
+    __atomic_store_n(&auto_phase, AUTO_SCAN, __ATOMIC_RELEASE);
+    __atomic_store_n(&status, TANK_BLE_WAITING, __ATOMIC_RELEASE);
+    started_ms = tal_system_get_millisecond();
+    const uint32_t scan_ms = jitter_ms(LINK_SCAN_INIT_MIN_MS, LINK_SCAN_INIT_JITTER_MS);
+    phase_deadline_ms = started_ms + scan_ms;
+    if (start_scan(scan_ms)) {
+        PR_NOTICE("Tank Link auto-negotiation started (scan=%ums, uid=0x%08x)", scan_ms, (unsigned)local_uid);
+        link_mode(engine, true);
+        return true;
+    }
+    PR_ERR("Tank Link initial BLE scan failed");
+    __atomic_store_n(&auto_phase, AUTO_IDLE, __ATOMIC_RELEASE);
+    report_status(TANK_BLE_FAILED);
+    return false;
+}
+
 bool pocket_tank_link_start(tank_t *tank)
 {
     if (pocket_tank_cloud_pairing_active()) {
@@ -484,46 +535,22 @@ bool pocket_tank_link_start(tank_t *tank)
     }
     tal_mutex_unlock(peer_lock);
     if (busy) {
-        PR_WARN("Tank Link start rejected: previous BLE connection still closing");
-        return false;
-    }
-
-    if (!engine) {
-        engine = tal_psram_malloc(link_size());
-        if (!engine) return false;
-        const link_host_t callbacks = tank_link_host(tank, send_packet);
-        link_init(engine, tank->uid, &callbacks, tal_system_get_random(UINT32_MAX), tal_system_get_millisecond());
-    }
-    local_uid = tank->uid;
-    if (!initiated) {
-        if (tkl_ble_stack_init(TKL_BLE_ROLE_SERVER | TKL_BLE_ROLE_CLIENT) != OPRT_OK ||
-            ble_att_set_preferred_mtu(LINK_ATT_MTU) != 0) {
-            PR_ERR("Tank Link BLE stack init failed");
-            return false;
+        if (!engine) {
+            engine = tal_psram_malloc(link_size());
+            if (!engine) return false;
+            const link_host_t callbacks = tank_link_host(tank, send_packet);
+            link_init(engine, tank->uid, &callbacks, tal_system_get_random(UINT32_MAX), tal_system_get_millisecond());
         }
-        initiated = true;
-    }
-    rx_clear();
-    remote_value = remote_end = remote_cccd = 0;
-    host_adv_retry_at = join_disc_retry_at = 0;
-    __atomic_store_n(&connected_once, false, __ATOMIC_RELEASE);
-    __atomic_store_n(&host_want_adv, false, __ATOMIC_RELEASE);
-    __atomic_store_n(&join_want_disc, false, __ATOMIC_RELEASE);
-    __atomic_store_n(&host_role, false, __ATOMIC_RELEASE);
-    __atomic_store_n(&auto_phase, AUTO_SCAN, __ATOMIC_RELEASE);
-    __atomic_store_n(&status, TANK_BLE_WAITING, __ATOMIC_RELEASE);
-    started_ms = tal_system_get_millisecond();
-    const uint32_t scan_ms = jitter_ms(LINK_SCAN_INIT_MIN_MS, LINK_SCAN_INIT_JITTER_MS);
-    phase_deadline_ms = started_ms + scan_ms;
-    if (start_scan(scan_ms)) {
-        PR_NOTICE("Tank Link auto-negotiation started (scan=%ums, uid=0x%08x)", scan_ms, (unsigned)local_uid);
-        link_mode(engine, true);
+        local_uid = tank->uid;
+        started_ms = tal_system_get_millisecond();
+        __atomic_store_n(&auto_phase, AUTO_IDLE, __ATOMIC_RELEASE);
+        __atomic_store_n(&restart_pending, true, __ATOMIC_RELEASE);
+        __atomic_store_n(&status, TANK_BLE_WAITING, __ATOMIC_RELEASE);
+        PR_NOTICE("Tank Link start queued: waiting for previous BLE disconnect");
         return true;
     }
-    PR_ERR("Tank Link initial BLE scan failed");
-    __atomic_store_n(&auto_phase, AUTO_IDLE, __ATOMIC_RELEASE);
-    report_status(TANK_BLE_FAILED);
-    return false;
+
+    return begin_negotiation(tank);
 }
 
 void pocket_tank_link_open(void)
@@ -534,6 +561,7 @@ void pocket_tank_link_open(void)
 void pocket_tank_link_stop(void)
 {
     if (engine) link_sleep(engine);
+    __atomic_store_n(&restart_pending, false, __ATOMIC_RELEASE);
     const tank_ble_status_t previous = __atomic_exchange_n(&status, TANK_BLE_OFF, __ATOMIC_ACQ_REL);
     __atomic_store_n(&auto_phase, AUTO_IDLE, __ATOMIC_RELEASE);
     __atomic_store_n(&host_want_adv, false, __ATOMIC_RELEASE);
@@ -543,11 +571,11 @@ void pocket_tank_link_stop(void)
     ble_gap_adv_stop();
     ble_gap_disc_cancel();
     ble_gap_conn_cancel();
-    uint16_t conns[POCKET_TANK_LINK_STAR_MAX];
+    uint16_t conns[POCKET_TANK_LINK_STAR_MAX + 1];
     int n_conns = 0;
     if (peer_lock) tal_mutex_lock(peer_lock);
     n_conns = link_star_snapshot_conns(&host_star, conns, (int)POCKET_TANK_LINK_STAR_MAX);
-    if (client_conn != POCKET_TANK_LINK_HANDLE_NONE && n_conns < (int)POCKET_TANK_LINK_STAR_MAX) {
+    if (client_conn != POCKET_TANK_LINK_HANDLE_NONE && n_conns < (int)(POCKET_TANK_LINK_STAR_MAX + 1)) {
         conns[n_conns++] = client_conn;
     }
     if (peer_lock) tal_mutex_unlock(peer_lock);
@@ -639,7 +667,26 @@ static void tick_auto_negotiation(tank_ble_status_t state, uint32_t now)
     }
 }
 
-static int cli_req; /* 1=start, 2=stop */
+static int cli_req; /* 1=start, 2=stop, 3=status */
+
+static void print_link_status(void)
+{
+    int conns = 0, ready = 0;
+    uint16_t cli_conn = POCKET_TANK_LINK_HANDLE_NONE;
+    if (peer_lock) {
+        tal_mutex_lock(peer_lock);
+        conns = link_star_conn_count(&host_star);
+        ready = link_star_ready_count(&host_star);
+        cli_conn = client_conn;
+        tal_mutex_unlock(peer_lock);
+    }
+    link_peer_info_t peers[LINK_PEERS_MAX];
+    const int near = engine ? link_peers(engine, peers, LINK_PEERS_MAX) : 0;
+    PR_NOTICE("Tank Link status=%d phase=%d host=%d conns=%d ready=%d client=%u near=%d adv=%d disc=%d",
+              (int)pocket_tank_link_status(), (int)__atomic_load_n(&auto_phase, __ATOMIC_ACQUIRE),
+              (int)__atomic_load_n(&host_role, __ATOMIC_ACQUIRE), conns, ready, (unsigned)cli_conn,
+              near, ble_gap_adv_active(), ble_gap_disc_active());
+}
 
 void pocket_tank_link_cli_exec(int argc, char *argv[])
 {
@@ -650,19 +697,7 @@ void pocket_tank_link_cli_exec(int argc, char *argv[])
         __atomic_store_n(&cli_req, 2, __ATOMIC_RELEASE);
         PR_NOTICE("Tank Link CLI: queued stop");
     } else {
-        int conns = 0, ready = 0;
-        if (peer_lock) {
-            tal_mutex_lock(peer_lock);
-            conns = link_star_conn_count(&host_star);
-            ready = link_star_ready_count(&host_star);
-            tal_mutex_unlock(peer_lock);
-        }
-        link_peer_info_t peers[LINK_PEERS_MAX];
-        const int near = engine ? link_peers(engine, peers, LINK_PEERS_MAX) : 0;
-        PR_NOTICE("Tank Link status=%d phase=%d host=%d conns=%d ready=%d client=%u near=%d adv=%d disc=%d",
-                  (int)pocket_tank_link_status(), (int)__atomic_load_n(&auto_phase, __ATOMIC_ACQUIRE),
-                  (int)__atomic_load_n(&host_role, __ATOMIC_ACQUIRE), conns, ready, (unsigned)client_conn,
-                  near, ble_gap_adv_active(), ble_gap_disc_active());
+        __atomic_store_n(&cli_req, 3, __ATOMIC_RELEASE);
     }
 }
 
@@ -690,6 +725,24 @@ void pocket_tank_link_poll(tank_t *tank, uint32_t now)
         now = tal_system_get_millisecond();
     } else if (req == 2) {
         pocket_tank_link_stop();
+    } else if (req == 3) {
+        print_link_status();
+    }
+    if (__atomic_load_n(&restart_pending, __ATOMIC_ACQUIRE)) {
+        bool busy = false;
+        if (peer_lock) {
+            tal_mutex_lock(peer_lock);
+            busy = link_star_conn_count(&host_star) > 0 || client_conn != POCKET_TANK_LINK_HANDLE_NONE;
+            if (!busy) {
+                link_star_reset(&host_star);
+                client_conn = POCKET_TANK_LINK_HANDLE_NONE;
+            }
+            tal_mutex_unlock(peer_lock);
+        }
+        if (!busy) {
+            begin_negotiation(tank);
+            now = tal_system_get_millisecond();
+        }
     }
     if (!engine) {
         if (!pocket_tank_experimental_active()) {
@@ -715,22 +768,23 @@ void pocket_tank_link_poll(tank_t *tank, uint32_t now)
     tick_auto_negotiation(state, now);
 
     const bool is_host = __atomic_load_n(&host_role, __ATOMIC_ACQUIRE);
-    link_packet_t packet;
-    for (int i = 0; i < LINK_RX_POLL_BATCH && rx_pop(&packet); ++i) {
-        if (state != TANK_BLE_READY) continue;
-        if (is_host) {
-            bool deliver_local = false;
-            uint16_t relay[POCKET_TANK_LINK_STAR_MAX];
-            int relay_n = 0;
-            tal_mutex_lock(peer_lock);
-            const bool routed = link_star_rx_route(&host_star, local_uid, packet.connection, packet.bytes, packet.length,
-                                                   &deliver_local, relay, (int)POCKET_TANK_LINK_STAR_MAX, &relay_n);
-            tal_mutex_unlock(peer_lock);
-            if (!routed) continue;
-            if (deliver_local) link_rx(engine, packet.bytes, packet.length, -50, now);
-            notify_targets(relay, relay_n, packet.bytes, packet.length);
-        } else if (conn_tracked(packet.connection)) {
-            link_rx(engine, packet.bytes, packet.length, -50, now);
+    if (state == TANK_BLE_READY) {
+        link_packet_t packet;
+        for (int i = 0; i < LINK_RX_POLL_BATCH && rx_pop(&packet); ++i) {
+            if (is_host) {
+                bool deliver_local = false;
+                uint16_t relay[POCKET_TANK_LINK_STAR_MAX];
+                int relay_n = 0;
+                tal_mutex_lock(peer_lock);
+                const bool routed = link_star_rx_route(&host_star, local_uid, packet.connection, packet.bytes, packet.length,
+                                                       &deliver_local, relay, (int)POCKET_TANK_LINK_STAR_MAX, &relay_n);
+                tal_mutex_unlock(peer_lock);
+                if (!routed) continue;
+                if (deliver_local) link_rx(engine, packet.bytes, packet.length, -50, now);
+                notify_targets(relay, relay_n, packet.bytes, packet.length);
+            } else if (conn_tracked(packet.connection)) {
+                link_rx(engine, packet.bytes, packet.length, -50, now);
+            }
         }
     }
     if (state == TANK_BLE_READY) __atomic_store_n(&connected_once, true, __ATOMIC_RELEASE);

@@ -150,3 +150,16 @@ void pocket_tank_experimental_touch(float x, float y, bool down)
     } else if (school) school_touch(school, x, y, down, clock_s);
     else if (piranhas) piranha_spike_touch(piranhas, x, y, down);
 }
+
+bool pocket_tank_experimental_feed(void)
+{
+    if (piranhas) {
+        piranha_spike_feed(piranhas, TANK_W * 0.5f);
+        return true;
+    }
+    if (school) {
+        school_feed(school, TANK_W * 0.5f);
+        return true;
+    }
+    return false;
+}

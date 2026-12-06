@@ -15,6 +15,7 @@ __asm__(".pushsection .rodata.pocket_tank_sound_bank,\"a\",%progbits\n"
 extern const uint8_t pocket_tank_sound_bank_start[], pocket_tank_sound_bank_end[];
 
 #define AUDIO_FRAME_SAMPLES (SND_RATE / 50)
+#define AUDIO_IDLE_CLOSE_MS 3000u
 
 static TDL_AUDIO_HANDLE_T speaker;
 static MUTEX_HANDLE mixer_lock;
@@ -38,9 +39,22 @@ static void speaker_main(void *arg)
         tal_mutex_unlock(mixer_lock);
 
         if (!play) {
-            if (opened && __atomic_exchange_n(&close_requested, false, __ATOMIC_ACQ_REL)) {
-                tdl_audio_close(speaker);
-                opened = false;
+            if (opened) {
+                if (__atomic_exchange_n(&close_requested, false, __ATOMIC_ACQ_REL)) {
+                    tdl_audio_close(speaker);
+                    opened = false;
+                } else if (tal_semaphore_wait(sound_ready, AUDIO_IDLE_CLOSE_MS) != OPRT_OK) {
+                    tal_mutex_lock(mixer_lock);
+                    const bool still_idle = !audio_active();
+                    tal_mutex_unlock(mixer_lock);
+                    if (still_idle) {
+                        tdl_audio_close(speaker);
+                        opened = false;
+                    }
+                    continue;
+                } else {
+                    continue;
+                }
             }
             tal_semaphore_wait(sound_ready, SEM_WAIT_FOREVER);
             continue;

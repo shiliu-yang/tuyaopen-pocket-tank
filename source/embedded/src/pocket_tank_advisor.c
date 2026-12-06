@@ -129,6 +129,7 @@ const char *pocket_tank_advisor_start(void)
     q4_clock_us = advisor_clock_us;
     if (!advisor_core_init(model, MODEL_BYTES, tokenizer, sizeof(tokenizer), tal_psram_malloc,
                            tal_system_get_random(UINT32_MAX))) {
+        tal_psram_free(model);
         return "MODEL INITIALIZATION FAILED";
     }
 
@@ -140,6 +141,7 @@ const char *pocket_tank_advisor_start(void)
     if (tal_mutex_create_init(&advisor_lock) != OPRT_OK ||
         tal_semaphore_create_init(&request_ready, 0, 1) != OPRT_OK ||
         tal_thread_create_and_start(&advisor_thread, NULL, NULL, advisor_main, NULL, &config) != OPRT_OK) {
+        tal_psram_free(model);
         return "ADVISOR TASK COULD NOT START";
     }
     const q4_config_t *model_config = advisor_core_config();
@@ -151,10 +153,10 @@ const char *pocket_tank_advisor_start(void)
 
 goal_t pocket_tank_advise(const tank_t *tank, int fish, bool request)
 {
-    goal_t goal = tank->fish[fish].goal;
-    if (fish >= N_FISH_MAX) {
-        return goal;
+    if (fish < 0 || fish >= N_FISH_MAX) {
+        return (goal_t){ .id = GOAL_COUNT };
     }
+    goal_t goal = tank->fish[fish].goal;
     tal_mutex_lock(advisor_lock);
     if (roster_generation != tank->roster_shift) {
         roster_generation = tank->roster_shift;

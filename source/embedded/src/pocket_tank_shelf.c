@@ -186,8 +186,11 @@ static tank_shelf_action_t shelf_tap(tank_t *tank, float x, float y)
         if (hit == SHC_TAP_OUTSIDE) screen = PAGE_SHELF;
         if (hit == SHC_TAP_SETTINGS) return TANK_SHELF_SETTINGS;
         if (hit == SHC_TAP_RENAME) {
-            render_shelf_rename_begin(&name_edit, tank_at(card)->name);
-            screen = PAGE_RENAME;
+            const shelf_tank_t *cur = tank_at(card);
+            if (cur) {
+                render_shelf_rename_begin(&name_edit, cur->name);
+                screen = PAGE_RENAME;
+            }
         }
         if (card < 0) return TANK_SHELF_STAY;
         if (hit == SHC_TAP_DORMANT || hit == SHC_TAP_PAUSED) {
@@ -361,6 +364,7 @@ void pocket_tank_shelf_draw(tank_t *tank, uint16_t *frame)
     const int days = entry->shelved_unix > 0 && now > entry->shelved_unix ? (now - entry->shelved_unix) / 86400 : 0;
     const bool experimental = SHELF_TYPE_EXPERIMENTAL(entry->type);
     const char *const kinds[] = {"FISH TANK", "JELLY TANK", "PIRANHA TANK", "MINNOW TANK"};
+    const char *kind = entry->type < (sizeof(kinds) / sizeof(kinds[0])) ? kinds[entry->type] : "TANK";
     const char *theme = entry->type == SHELF_TYPE_JELLY && entry->variant < JELLY_THEME_N ?
                         JELLY_THEMES[entry->variant].name : NULL;
     render_shelf_set_jelly(theme);
@@ -369,7 +373,7 @@ void pocket_tank_shelf_draw(tank_t *tank, uint16_t *frame)
     if (screen == PAGE_RENAME) {
         render_shelf_rename(frame, TANK_W, slot, &name_edit, 3, tank->clock);
     } else {
-        render_shelf_card(frame, TANK_W, slot, kinds[entry->type], days, experimental ? -1 : days);
+        render_shelf_card(frame, TANK_W, slot, kind, days, experimental ? -1 : days);
         if (screen == PAGE_REMOVE) {
             int counts[3];
             const int refund = shelf_refund_value(card, counts);

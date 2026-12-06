@@ -10,34 +10,55 @@
 #include "pocket_tank_board.h"
 #include "pocket_tank_cli.h"
 #include "pocket_tank_cloud.h"
+#include "pocket_tank_ui.h"
 #include "tal_api.h"
 #include "tal_cli.h"
 #include "tkl_ota.h"
 #include "tuya_authorize.h"
 #include "tuya_iot.h"
 #include "tuya_iot_dp.h"
+#include "update.h"
 
 #ifndef PROJECT_VERSION
 #define PROJECT_VERSION "1.0.0"
 #endif
 
+enum {
+    REPAIR_NONE = 0,
+    REPAIR_TO_PAIR = 1,
+    REPAIR_CANCELLED = 2,
+};
+
 static tuya_iot_client_t cloud_client;
 static tuya_iot_license_t cloud_license;
 static THREAD_HANDLE cloud_thread;
+static MUTEX_HANDLE dp_lock;
 static bool cloud_ready;
 static bool cloud_online;
 static bool wifi_managed;
 static bool pairing_active;
-static bool local_repair;
+static int repair_mode;
+static int pending_action;
 static bool ota_busy;
 static uint32_t ota_activity_ms;
 static bool save_requested;
 static bool save_completed;
 static bool feed_requested;
+static bool report_fed_pending;
 static int target_brightness = -1;
 static int target_volume = -1;
 static int target_sleep = -1;
+static int64_t pending_cloud_utc;
 static bool state_force_sync;
+static bool snap_valid;
+static uint8_t snap_brightness;
+static uint8_t snap_volume;
+static bool snap_asleep;
+static int snap_battery = -1;
+static int snap_fish = -1;
+static uint32_t snap_slider_ms;
+static bool last_rep_failed;
+static uint32_t last_rep_fail_ms;
 static int last_rep_brightness = -1;
 static int last_rep_volume = -1;
 static int last_rep_sleep = -1;
@@ -45,6 +66,8 @@ static int last_rep_battery = -1;
 static int last_rep_fish = -1;
 
 #define CLOUD_OTA_IDLE_TIMEOUT_MS 30000u
+#define CLOUD_SLIDER_DEBOUNCE_MS 250u
+#define CLOUD_DP_RETRY_BACKOFF_MS 1000u
 
 static void request_save_and_wait(uint32_t timeout_ms)
 {
@@ -59,6 +82,10 @@ static void request_save_and_wait(uint32_t timeout_ms)
 
 static OPERATE_RET cloud_ota_start_notify(uint32_t image_size, TUYA_OTA_TYPE_E type, TUYA_OTA_PATH_E path)
 {
+    if (pocket_tank_ui_update_busy()) {
+        PR_WARN("Cloud OTA rejected: local firmware update is already in progress");
+        return OPRT_COM_ERROR;
+    }
     PR_NOTICE("Cloud OTA start: size=%u type=%d path=%d", (unsigned)image_size, (int)type, (int)path);
     __atomic_store_n(&ota_activity_ms, tal_system_get_millisecond(), __ATOMIC_RELEASE);
     __atomic_store_n(&ota_busy, true, __ATOMIC_RELEASE);
@@ -73,7 +100,12 @@ static OPERATE_RET cloud_ota_start_notify(uint32_t image_size, TUYA_OTA_TYPE_E t
 static OPERATE_RET cloud_ota_data_process(TUYA_OTA_DATA_T *pack, uint32_t *remain_len)
 {
     __atomic_store_n(&ota_activity_ms, tal_system_get_millisecond(), __ATOMIC_RELEASE);
-    return tkl_ota_data_process(pack, remain_len);
+    const OPERATE_RET ret = tkl_ota_data_process(pack, remain_len);
+    if (ret != OPRT_OK) {
+        PR_ERR("Cloud OTA write failed: %d", ret);
+        __atomic_store_n(&ota_busy, false, __ATOMIC_RELEASE);
+    }
+    return ret;
 }
 
 static OPERATE_RET cloud_ota_end_notify(BOOL_T reset)
@@ -119,7 +151,7 @@ static void cloud_event_handler(tuya_iot_client_t *client, tuya_event_msg_t *eve
         __atomic_store_n(&pairing_active, false, __ATOMIC_RELEASE);
         __atomic_store_n(&cloud_online, true, __ATOMIC_RELEASE);
         __atomic_store_n(&state_force_sync, true, __ATOMIC_RELEASE);
-        PR_NOTICE("Cloud connected (event=%d)", (int)event->id);
+        PR_NOTICE("Cloud connected (ver=%s, event=%d)", PROJECT_VERSION, (int)event->id);
         break;
     case TUYA_EVENT_DP_RECEIVE_OBJ: {
         dp_obj_recv_t *dpobj = event->value.dpobj;
@@ -155,8 +187,10 @@ static void cloud_event_handler(tuya_iot_client_t *client, tuya_event_msg_t *eve
         PR_NOTICE("Cloud MQTT disconnected");
         break;
     case TUYA_EVENT_TIMESTAMP_SYNC:
-        if (event->value.asInteger > 0) {
-            pocket_tank_clock_set((int64_t)event->value.asInteger);
+        if (event->value.asInteger > 0 && dp_lock) {
+            tal_mutex_lock(dp_lock);
+            pending_cloud_utc = (int64_t)event->value.asInteger;
+            tal_mutex_unlock(dp_lock);
         }
         break;
     case TUYA_EVENT_UPGRADE_NOTIFY: {
@@ -166,6 +200,10 @@ static void cloud_event_handler(tuya_iot_client_t *client, tuya_event_msg_t *eve
         PR_NOTICE("Cloud OTA notify: version=%s size=%s",
                   cJSON_IsString(ver) ? ver->valuestring : "?",
                   cJSON_IsString(sz) ? sz->valuestring : "?");
+        if (pocket_tank_ui_update_busy()) {
+            PR_WARN("Cloud OTA notify ignored while local firmware update is busy");
+            break;
+        }
         __atomic_store_n(&ota_activity_ms, tal_system_get_millisecond(), __ATOMIC_RELEASE);
         __atomic_store_n(&ota_busy, true, __ATOMIC_RELEASE);
         __atomic_store_n(&save_requested, true, __ATOMIC_RELEASE);
@@ -174,21 +212,102 @@ static void cloud_event_handler(tuya_iot_client_t *client, tuya_event_msg_t *eve
     case TUYA_EVENT_RESET:
         PR_NOTICE("Cloud device reset requested (%d)", (int)event->value.asInteger);
         __atomic_store_n(&cloud_online, false, __ATOMIC_RELEASE);
-        if (!__atomic_load_n(&local_repair, __ATOMIC_ACQUIRE)) {
+        if (__atomic_load_n(&repair_mode, __ATOMIC_ACQUIRE) == REPAIR_NONE) {
             request_save_and_wait(2000);
         }
         break;
-    case TUYA_EVENT_RESET_COMPLETE:
-        if (__atomic_exchange_n(&local_repair, false, __ATOMIC_ACQ_REL)) {
+    case TUYA_EVENT_RESET_COMPLETE: {
+        const int mode = __atomic_exchange_n(&repair_mode, REPAIR_NONE, __ATOMIC_ACQ_REL);
+        if (mode == REPAIR_TO_PAIR) {
             PR_NOTICE("Cloud reset complete, entering pairing mode");
             __atomic_store_n(&pairing_active, true, __ATOMIC_RELEASE);
+        } else if (mode == REPAIR_CANCELLED) {
+            PR_NOTICE("Cloud re-pair cancelled after reset");
+            __atomic_store_n(&pairing_active, false, __ATOMIC_RELEASE);
+            tuya_iot_stop(&cloud_client);
         } else {
             PR_NOTICE("Cloud reset complete, rebooting");
             tal_system_reset();
         }
         break;
+    }
     default:
         break;
+    }
+}
+
+static void cloud_flush_dps(void)
+{
+    if (!__atomic_load_n(&cloud_online, __ATOMIC_ACQUIRE) || pocket_tank_cloud_ota_busy()) return;
+    const uint32_t now = tal_system_get_millisecond();
+    if (last_rep_failed && now - last_rep_fail_ms < CLOUD_DP_RETRY_BACKOFF_MS) return;
+
+    if (__atomic_load_n(&report_fed_pending, __ATOMIC_ACQUIRE)) {
+        dp_obj_t dp = { .id = POCKET_TANK_DP_FEED, .type = PROP_BOOL, .value = { .dp_bool = false } };
+        if (tuya_iot_dp_obj_report(&cloud_client, NULL, &dp, 1, 0) == OPRT_OK) {
+            __atomic_store_n(&report_fed_pending, false, __ATOMIC_RELEASE);
+            last_rep_failed = false;
+        } else {
+            last_rep_failed = true;
+            last_rep_fail_ms = now;
+            return;
+        }
+    }
+
+    if (!dp_lock) return;
+    tal_mutex_lock(dp_lock);
+    const bool valid = snap_valid;
+    const uint8_t brightness = snap_brightness;
+    const uint8_t volume = snap_volume;
+    const bool asleep = snap_asleep;
+    const int battery_pct = snap_battery;
+    const int fish_count = snap_fish;
+    const uint32_t slider_ms = snap_slider_ms;
+    tal_mutex_unlock(dp_lock);
+    if (!valid) return;
+
+    const bool force = __atomic_load_n(&state_force_sync, __ATOMIC_ACQUIRE);
+    const bool slider_settled = (now - slider_ms) >= CLOUD_SLIDER_DEBOUNCE_MS;
+    dp_obj_t dps[6];
+    uint16_t count = 0;
+    bool rep_bright = false, rep_vol = false, rep_sleep = false, rep_bat = false, rep_fish = false;
+
+    if (force) {
+        dps[count++] = (dp_obj_t){ .id = POCKET_TANK_DP_FEED, .type = PROP_BOOL, .value = { .dp_bool = false } };
+    }
+    if (force || ((int)brightness != last_rep_brightness && (last_rep_brightness < 0 || slider_settled))) {
+        dps[count++] = (dp_obj_t){ .id = POCKET_TANK_DP_BRIGHTNESS, .type = PROP_VALUE, .value = { .dp_value = brightness } };
+        rep_bright = true;
+    }
+    if (force || ((int)volume != last_rep_volume && (last_rep_volume < 0 || slider_settled))) {
+        dps[count++] = (dp_obj_t){ .id = POCKET_TANK_DP_VOLUME, .type = PROP_VALUE, .value = { .dp_value = volume } };
+        rep_vol = true;
+    }
+    if (force || (asleep ? 1 : 0) != last_rep_sleep) {
+        dps[count++] = (dp_obj_t){ .id = POCKET_TANK_DP_SLEEP_MODE, .type = PROP_BOOL, .value = { .dp_bool = asleep } };
+        rep_sleep = true;
+    }
+    if (battery_pct >= 0 && (force || battery_pct != last_rep_battery)) {
+        dps[count++] = (dp_obj_t){ .id = POCKET_TANK_DP_BATTERY_PCT, .type = PROP_VALUE, .value = { .dp_value = battery_pct } };
+        rep_bat = true;
+    }
+    if (fish_count >= 0 && (force || fish_count != last_rep_fish)) {
+        dps[count++] = (dp_obj_t){ .id = POCKET_TANK_DP_FISH_COUNT, .type = PROP_VALUE, .value = { .dp_value = fish_count } };
+        rep_fish = true;
+    }
+    if (count > 0) {
+        if (tuya_iot_dp_obj_report(&cloud_client, NULL, dps, count, 0) == OPRT_OK) {
+            last_rep_failed = false;
+            if (force) __atomic_store_n(&state_force_sync, false, __ATOMIC_RELEASE);
+            if (rep_bright) last_rep_brightness = brightness;
+            if (rep_vol) last_rep_volume = volume;
+            if (rep_sleep) last_rep_sleep = asleep ? 1 : 0;
+            if (rep_bat) last_rep_battery = battery_pct;
+            if (rep_fish) last_rep_fish = fish_count;
+        } else {
+            last_rep_failed = true;
+            last_rep_fail_ms = now;
+        }
     }
 }
 
@@ -197,6 +316,7 @@ static void cloud_worker(void *arg)
     (void)arg;
     for (;;) {
         tuya_iot_yield(&cloud_client);
+        cloud_flush_dps();
         tal_system_sleep(20);
     }
 }
@@ -205,6 +325,7 @@ static void cloud_ensure_netmgr(void)
 {
 #if defined(ENABLE_WIFI) && (ENABLE_WIFI == 1)
     if (!__atomic_load_n(&wifi_managed, __ATOMIC_ACQUIRE)) {
+        net_port_off();
         netmgr_init(NETCONN_WIFI);
         netmgr_conn_set(NETCONN_WIFI, NETCONN_CMD_NETCFG,
                         &(netcfg_args_t){ .type = NETCFG_TUYA_BLE | NETCFG_TUYA_WIFI_AP });
@@ -233,6 +354,10 @@ void pocket_tank_cloud_init(void)
 {
     if (!pocket_tank_kv_init()) {
         PR_ERR("Cloud init skipped: KV init failed");
+        return;
+    }
+    if (!dp_lock && tal_mutex_create_init(&dp_lock) != OPRT_OK) {
+        PR_ERR("Cloud init skipped: DP lock failed");
         return;
     }
     tal_sw_timer_init();
@@ -329,9 +454,9 @@ bool pocket_tank_cloud_begin_pairing(void)
     cloud_ensure_netmgr();
     if (tuya_iot_activated(&cloud_client)) {
         PR_NOTICE("Cloud offline: resetting activation to re-pair");
-        __atomic_store_n(&local_repair, true, __ATOMIC_RELEASE);
+        __atomic_store_n(&repair_mode, REPAIR_TO_PAIR, __ATOMIC_RELEASE);
         if (tuya_iot_reset(&cloud_client) != OPRT_OK || !cloud_ensure_thread()) {
-            __atomic_store_n(&local_repair, false, __ATOMIC_RELEASE);
+            __atomic_store_n(&repair_mode, REPAIR_NONE, __ATOMIC_RELEASE);
             return false;
         }
         __atomic_store_n(&pairing_active, true, __ATOMIC_RELEASE);
@@ -358,7 +483,8 @@ void pocket_tank_cloud_stop_pairing(void)
     if (!pocket_tank_cloud_initialized() || !__atomic_load_n(&pairing_active, __ATOMIC_ACQUIRE)) {
         return;
     }
-    __atomic_store_n(&local_repair, false, __ATOMIC_RELEASE);
+    int expected = REPAIR_TO_PAIR;
+    __atomic_compare_exchange_n(&repair_mode, &expected, REPAIR_CANCELLED, false, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED);
     netcfg_stop(NETCFG_STOP_ALL_CFG_MODULE);
     tuya_iot_stop(&cloud_client);
     if (cloud_client.binding != NULL && cloud_client.token_get.sem) {
@@ -399,6 +525,34 @@ void pocket_tank_cloud_request_save(void)
     __atomic_store_n(&save_requested, true, __ATOMIC_RELEASE);
 }
 
+void pocket_tank_cloud_request_brightness(uint8_t level)
+{
+    int val = (int)level;
+    if (val < 5) val = 5;
+    if (val > 100) val = 100;
+    __atomic_store_n(&target_brightness, val, __ATOMIC_RELEASE);
+}
+
+void pocket_tank_cloud_queue_action(int action)
+{
+    __atomic_store_n(&pending_action, action, __ATOMIC_RELEASE);
+}
+
+int pocket_tank_cloud_take_action(void)
+{
+    return __atomic_exchange_n(&pending_action, 0, __ATOMIC_ACQ_REL);
+}
+
+int64_t pocket_tank_cloud_take_utc_sync(void)
+{
+    if (!dp_lock) return 0;
+    tal_mutex_lock(dp_lock);
+    const int64_t utc = pending_cloud_utc;
+    pending_cloud_utc = 0;
+    tal_mutex_unlock(dp_lock);
+    return utc;
+}
+
 bool pocket_tank_cloud_take_feed_request(void)
 {
     return __atomic_exchange_n(&feed_requested, false, __ATOMIC_ACQ_REL);
@@ -422,43 +576,23 @@ int pocket_tank_cloud_take_sleep_request(void)
 void pocket_tank_cloud_report_fed(void)
 {
     if (!__atomic_load_n(&cloud_online, __ATOMIC_ACQUIRE)) return;
-    dp_obj_t dp = { .id = POCKET_TANK_DP_FEED, .type = PROP_BOOL, .value = { .dp_bool = false } };
-    tuya_iot_dp_obj_report(&cloud_client, NULL, &dp, 1, 0);
+    __atomic_store_n(&report_fed_pending, true, __ATOMIC_RELEASE);
 }
 
 void pocket_tank_cloud_sync_state(uint8_t brightness, uint8_t volume, bool asleep, int battery_pct, int fish_count)
 {
-    if (!__atomic_load_n(&cloud_online, __ATOMIC_ACQUIRE)) return;
-    const bool force = __atomic_exchange_n(&state_force_sync, false, __ATOMIC_ACQ_REL);
-    dp_obj_t dps[6];
-    uint16_t count = 0;
-
-    if (force) {
-        dps[count++] = (dp_obj_t){ .id = POCKET_TANK_DP_FEED, .type = PROP_BOOL, .value = { .dp_bool = false } };
+    if (!dp_lock) return;
+    tal_mutex_lock(dp_lock);
+    if (!snap_valid || snap_brightness != brightness || snap_volume != volume) {
+        snap_slider_ms = tal_system_get_millisecond();
     }
-    if (force || (int)brightness != last_rep_brightness) {
-        dps[count++] = (dp_obj_t){ .id = POCKET_TANK_DP_BRIGHTNESS, .type = PROP_VALUE, .value = { .dp_value = brightness } };
-        last_rep_brightness = brightness;
-    }
-    if (force || (int)volume != last_rep_volume) {
-        dps[count++] = (dp_obj_t){ .id = POCKET_TANK_DP_VOLUME, .type = PROP_VALUE, .value = { .dp_value = volume } };
-        last_rep_volume = volume;
-    }
-    if (force || (asleep ? 1 : 0) != last_rep_sleep) {
-        dps[count++] = (dp_obj_t){ .id = POCKET_TANK_DP_SLEEP_MODE, .type = PROP_BOOL, .value = { .dp_bool = asleep } };
-        last_rep_sleep = asleep ? 1 : 0;
-    }
-    if (battery_pct >= 0 && (force || battery_pct != last_rep_battery)) {
-        dps[count++] = (dp_obj_t){ .id = POCKET_TANK_DP_BATTERY_PCT, .type = PROP_VALUE, .value = { .dp_value = battery_pct } };
-        last_rep_battery = battery_pct;
-    }
-    if (fish_count >= 0 && (force || fish_count != last_rep_fish)) {
-        dps[count++] = (dp_obj_t){ .id = POCKET_TANK_DP_FISH_COUNT, .type = PROP_VALUE, .value = { .dp_value = fish_count } };
-        last_rep_fish = fish_count;
-    }
-    if (count > 0) {
-        tuya_iot_dp_obj_report(&cloud_client, NULL, dps, count, 0);
-    }
+    snap_brightness = brightness;
+    snap_volume = volume;
+    snap_asleep = asleep;
+    snap_battery = battery_pct;
+    snap_fish = fish_count;
+    snap_valid = true;
+    tal_mutex_unlock(dp_lock);
 }
 
 void pocket_tank_cloud_print_status(void)
@@ -497,6 +631,8 @@ void pocket_tank_cloud_stop(void)
         PR_WARN("Cloud not initialized");
         return;
     }
+    __atomic_store_n(&pairing_active, false, __ATOMIC_RELEASE);
+    __atomic_store_n(&cloud_online, false, __ATOMIC_RELEASE);
     tuya_iot_stop(&cloud_client);
     PR_NOTICE("Cloud client stopped");
 }
@@ -507,6 +643,8 @@ void pocket_tank_cloud_reset(void)
         PR_WARN("Cloud not initialized");
         return;
     }
+    cloud_ensure_netmgr();
     tuya_iot_reset(&cloud_client);
+    cloud_ensure_thread();
     PR_NOTICE("Cloud client reset triggered");
 }

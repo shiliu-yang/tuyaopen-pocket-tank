@@ -292,7 +292,11 @@ static bool blank_display(void)
 {
 #if defined(TANK_ROUND)
     /* CO5300 clamps zero brightness, so send a frame with all OLED pixels off. */
-    return present(true);
+    for (int attempt = 0; attempt < 6; ++attempt) {
+        if (present(true)) return true;
+        tal_system_sleep(15);
+    }
+    return false;
 #else
     pocket_tank_set_brightness(0);
     return true;
@@ -583,7 +587,7 @@ void pocket_tank_run(void)
     const bool button_ready = init_user_button();
     pocket_tank_ui_init(&tank);
     pocket_tank_link_cli_init();
-    PR_NOTICE("Tank running: %d fish, LCD %dx%d, touch=%s", tank.n_fish, LCD_WIDTH, LCD_HEIGHT,
+    PR_NOTICE("Tank running: fw=%s, %d fish, LCD %dx%d, touch=%s", PROJECT_VERSION, tank.n_fish, LCD_WIDTH, LCD_HEIGHT,
               touch_available() ? "ready" : "unavailable");
     uint32_t previous = tal_system_get_millisecond();
     uint32_t last_report = previous;
@@ -591,12 +595,44 @@ void pocket_tank_run(void)
     unsigned rendered = 0;
     bool asleep = false;
     bool wake_touch_armed = false;
+    bool cloud_ota_paused = false;
     for (;;) {
         uint32_t now = tal_system_get_millisecond();
-        const bool update_busy = pocket_tank_ui_update_busy() || pocket_tank_cloud_ota_busy();
+        const bool cloud_ota_active = pocket_tank_cloud_ota_busy();
+        const bool update_busy = pocket_tank_ui_update_busy() || cloud_ota_active;
+        const int64_t cloud_utc = pocket_tank_cloud_take_utc_sync();
+        if (cloud_utc > 0 && !update_busy) {
+            pocket_tank_ui_apply_utc(&tank, cloud_utc);
+        }
+        const int cloud_action = pocket_tank_cloud_take_action();
+        if (cloud_action == 1 && !update_busy) {
+            pocket_tank_link_stop();
+            const bool ok = pocket_tank_cloud_begin_pairing();
+            PR_NOTICE("Cloud CLI: pair -> %s", ok ? "started" : "ignored/failed");
+        } else if (cloud_action == 2) {
+            pocket_tank_cloud_stop_pairing();
+        }
         if (pocket_tank_cloud_take_save_request()) {
-            if (!experimental) progression_save(&tank);
+            progression_save(&tank);
             pocket_tank_cloud_mark_saved();
+        }
+        if (cloud_ota_active) {
+            if (!cloud_ota_paused) {
+                cloud_ota_paused = true;
+                if (!asleep) {
+                    pocket_tank_ui_suspend(&tank);
+                    show_message("UPDATING FIRMWARE...", false);
+                }
+                PR_NOTICE("Cloud OTA active: pausing render, advisor, and battery polling");
+            }
+            tal_system_sleep(100);
+            continue;
+        } else if (cloud_ota_paused) {
+            cloud_ota_paused = false;
+            previous = now;
+            last_report = now;
+            rendered = 0;
+            PR_NOTICE("Cloud OTA ended: resuming tank");
         }
         const int req_bright = pocket_tank_cloud_take_brightness_request();
         if (req_bright >= 5 && req_bright <= 100) {
@@ -608,7 +644,7 @@ void pocket_tank_run(void)
         }
         const bool cloud_feed = pocket_tank_cloud_take_feed_request();
         const int req_sleep = pocket_tank_cloud_take_sleep_request();
-        const bool feed_wake = cloud_feed && asleep && !experimental && !update_busy;
+        const bool feed_wake = cloud_feed && asleep && !update_busy;
         const bool cloud_sleep_toggle = (req_sleep == 0 && asleep) || (req_sleep == 1 && !asleep) || feed_wake;
 #if defined(TANK_ROUND)
         if (pocket_tank_board_poweroff_requested() && !update_busy) {
@@ -641,23 +677,29 @@ void pocket_tank_run(void)
                 rendered = 0;
                 pocket_tank_set_brightness(pocket_tank_ui_brightness());
                 pocket_tank_audio_play(SND_LIGHT_ON);
+                asleep = false;
                 PR_NOTICE("Tank awake after %u ms", (unsigned)slept_ms);
             } else {
                 if (!blank_display()) {
                     PR_ERR("Cannot blank the display for sleep");
-                    continue;
+                    tal_system_sleep(20);
+                } else {
+                    pocket_tank_ui_suspend(&tank);
+                    progression_save(&tank);
+                    slept_at = tal_system_get_millisecond();
+                    wake_touch_armed = false;
+                    asleep = true;
+                    PR_NOTICE("Tank asleep, touch screen or press " WAKE_KEY " to wake");
                 }
-                pocket_tank_ui_suspend(&tank);
-                progression_save(&tank);
-                slept_at = tal_system_get_millisecond();
-                wake_touch_armed = false;
-                PR_NOTICE("Tank asleep, touch screen or press " WAKE_KEY " to wake");
             }
-            asleep = !asleep;
         }
         if (cloud_feed) {
-            if (!asleep && !experimental && !update_busy) {
-                tank_feed(&tank, TANK_W * 0.5f, 3);
+            if (!asleep && !update_busy) {
+                if (experimental) {
+                    pocket_tank_experimental_feed();
+                } else {
+                    tank_feed(&tank, TANK_W * 0.5f, 3);
+                }
             }
             pocket_tank_cloud_report_fed();
         }
@@ -677,7 +719,9 @@ void pocket_tank_run(void)
         previous = now;
         poll_touch(now);
 #if defined(TANK_ROUND)
-        pocket_tank_board_poll(now, !finger_down && (!tank.orient_lock || pocket_tank_ui_calibrating()));
+        if (!update_busy) {
+            pocket_tank_board_poll(now, !finger_down && (!tank.orient_lock || pocket_tank_ui_calibrating()));
+        }
         if (!finger_down) {
             const int sensed = pocket_tank_board_quarter();
             display_quarter = pocket_tank_ui_quarter(tank_orient(&tank, sensed), sensed);
@@ -686,13 +730,15 @@ void pocket_tank_run(void)
         if (!finger_down) display_quarter = pocket_tank_ui_quarter(0, -1);
 #endif
         pocket_tank_ui_update(&tank, dt);
-        if (experimental) {
-            tank.clock += dt;
-            pocket_tank_experimental_tick(dt);
-        } else {
-            tank_tick(&tank, dt, pocket_tank_advise);
-            if (!update_busy) progression_tick(&tank, dt);
-            collection_tick(&tank, dt);
+        if (!update_busy) {
+            if (experimental) {
+                tank.clock += dt;
+                pocket_tank_experimental_tick(dt);
+            } else {
+                tank_tick(&tank, dt, pocket_tank_advise);
+                progression_tick(&tank, dt);
+                collection_tick(&tank, dt);
+            }
         }
         pocket_tank_ui_draw(&tank, canvas);
         rendered += present(false);
@@ -707,8 +753,8 @@ void pocket_tank_run(void)
             pocket_tank_cloud_sync_state(pocket_tank_ui_brightness(), pocket_tank_ui_volume(), false, bat_pct, tank.n_fish);
         }
         if (now - last_report >= 10000) {
-            PR_NOTICE("Tank: %d fish, %u.%u fps, SRAM=%d, PSRAM=%d", tank.n_fish, rendered / 10, rendered % 10,
-                      tkl_system_get_free_heap_size(), tal_psram_get_free_heap_size());
+            PR_NOTICE("Tank v%s: %d fish, %u.%u fps, SRAM=%d, PSRAM=%d", PROJECT_VERSION, tank.n_fish, rendered / 10,
+                      rendered % 10, tkl_system_get_free_heap_size(), tal_psram_get_free_heap_size());
             last_report = now;
             rendered = 0;
         }

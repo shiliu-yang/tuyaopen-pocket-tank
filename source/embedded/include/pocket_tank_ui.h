@@ -17,5 +17,6 @@ void pocket_tank_ui_load_brightness(void);
 void pocket_tank_ui_set_brightness(uint8_t level, bool apply_panel);
 uint8_t pocket_tank_ui_volume(void);
 void pocket_tank_ui_set_volume(uint8_t level, bool play_feedback);
+void pocket_tank_ui_apply_utc(tank_t *tank, int64_t utc);
 
 #endif

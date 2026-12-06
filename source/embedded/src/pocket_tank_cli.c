@@ -52,13 +52,13 @@ static void cmd_cloud(int argc, char *argv[])
         return;
     }
     if (argc >= 2 && strcmp(argv[1], "pair") == 0) {
-        pocket_tank_link_stop();
-        const bool ok = pocket_tank_cloud_begin_pairing();
-        PR_NOTICE("Cloud CLI: pair -> %s", ok ? "started" : "ignored/failed");
+        pocket_tank_cloud_queue_action(1);
+        PR_NOTICE("Cloud CLI: queued pairing start");
         return;
     }
     if (argc >= 2 && strcmp(argv[1], "stop") == 0) {
-        pocket_tank_cloud_stop_pairing();
+        pocket_tank_cloud_queue_action(2);
+        PR_NOTICE("Cloud CLI: queued pairing stop");
         return;
     }
     pocket_tank_cloud_print_status();
@@ -89,8 +89,8 @@ static void cmd_tank(int argc, char *argv[])
         int level = atoi(argv[2]);
         if (level < 5) level = 5;
         if (level > 100) level = 100;
-        pocket_tank_ui_set_brightness((uint8_t)level, true);
-        PR_NOTICE("Tank CLI: brightness=%d", level);
+        pocket_tank_cloud_request_brightness((uint8_t)level);
+        PR_NOTICE("Tank CLI: queued brightness=%d", level);
         return;
     }
     PR_NOTICE("Usage: tank <info|save|sleep|bright <5-100>>");

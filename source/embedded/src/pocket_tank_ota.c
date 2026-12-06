@@ -189,8 +189,9 @@ bool pocket_tank_ota_commit(void)
     return true;
 }
 
-void pocket_tank_ota_cancel(void)
+pocket_tank_ota_state_t pocket_tank_ota_cancel(void)
 {
     close_image();
     phase = started ? TANK_OTA_RESTART_REQUIRED : TANK_OTA_IDLE;
+    return phase;
 }

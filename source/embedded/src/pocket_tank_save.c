@@ -278,13 +278,13 @@ bool persist_port_blob_save(const char *key, const void *buffer, size_t length)
         PR_ERR("Cannot write %s", path);
         return false;
     }
+    save_dir_note_added(path);
     bool complete = tkl_fwrite(&header, sizeof(header), file) == sizeof(header) &&
                     tkl_fwrite((void *)buffer, length, file) == (int32_t)length;
     if (!finish_write(file, complete)) {
         PR_ERR("Snapshot write failed: %s", path);
         return false;
     }
-    save_dir_note_added(path);
     if (strcmp(key, "tank") == 0) {
         PR_NOTICE("Saved tank generation %u (%u bytes)", (unsigned)header.generation, (unsigned)length);
     }
@@ -374,6 +374,7 @@ bool pocket_tank_shelf_init(void)
     }
     TUYA_FILE file = tkl_fopen(SHELF_PATH, exists ? "r+b" : "w+b");
     if (!file) return false;
+    save_dir_note_added(SHELF_PATH);
     shelf_ready = finish_write(file, tkl_fseek(file, size, SEEK_SET) == 0 &&
                                shelf_fill(file, SHELF_SD_BYTES - size));
     return shelf_ready;

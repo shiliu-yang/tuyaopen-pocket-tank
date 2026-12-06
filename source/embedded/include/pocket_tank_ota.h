@@ -22,6 +22,6 @@ bool pocket_tank_ota_offer(pocket_tank_ota_offer_t *offer);
 bool pocket_tank_ota_begin(const pocket_tank_ota_offer_t *offer);
 pocket_tank_ota_state_t pocket_tank_ota_poll(int *percent);
 bool pocket_tank_ota_commit(void);
-void pocket_tank_ota_cancel(void);
+pocket_tank_ota_state_t pocket_tank_ota_cancel(void);
 
 #endif

@@ -29,6 +29,8 @@ const zh: Record<I18nKey, string> = {
   'control.sleepOn': '当前已息屏，可点击开关或触屏唤醒',
   'control.sleepOff': '鱼缸运行中',
   'control.sleepError': '休眠状态切换失败',
+  'control.brightnessError': '亮度调节失败',
+  'control.volumeError': '音量调节失败',
 };
 
 export default zh;

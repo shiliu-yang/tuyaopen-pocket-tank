@@ -23,6 +23,7 @@ typedef struct {
     net_job_t job;
     unsigned generation;
     wifi_names_t known;
+    wifi_nets_t download_nets;
     pocket_tank_ota_offer_t offer;
     char ssid[NET_SSID_MAX + 1];
     char pass[NET_PASS_MAX + 1];
@@ -155,12 +156,21 @@ static bool current_request(unsigned generation)
     return current;
 }
 
-static int connect_network(request_t *task)
+static bool wifi_has_ip(void)
+{
+    WF_STATION_STAT_E state;
+    return tal_wifi_station_get_status(&state) == OPRT_OK && state == WSS_GOT_IP;
+}
+
+static int connect_credentials(const char *ssid, const char *pass, unsigned generation)
 {
     tal_wifi_station_disconnect();
-    if (tal_wifi_station_connect((int8_t *)task->ssid, (int8_t *)task->pass) != OPRT_OK) return NET_ERR_RADIO;
+    tal_system_sleep(150);
+    if (!current_request(generation)) return NET_ERR_ABORTED;
+    if (tal_wifi_station_connect((int8_t *)ssid, (int8_t *)pass) != OPRT_OK) return NET_ERR_RADIO;
+    tal_system_sleep(200);
     const uint32_t start = tal_system_get_millisecond();
-    while (tal_system_get_millisecond() - start < 15000 && current_request(task->generation)) {
+    while (tal_system_get_millisecond() - start < 15000 && current_request(generation)) {
         WF_STATION_STAT_E state;
         if (tal_wifi_station_get_status(&state) == OPRT_OK) {
             switch (state) {
@@ -174,7 +184,25 @@ static int connect_network(request_t *task)
         }
         tal_system_sleep(150);
     }
-    return NET_ERR_NO_NET;
+    return current_request(generation) ? NET_ERR_NO_NET : NET_ERR_ABORTED;
+}
+
+static int connect_network(request_t *task)
+{
+    if (pocket_tank_cloud_wifi_managed() && wifi_has_ip() && task->ssid[0] == '\0') {
+        return NET_ERR_NONE;
+    }
+    if (task->ssid[0] != '\0') {
+        return connect_credentials(task->ssid, task->pass, task->generation);
+    }
+    int last_err = NET_ERR_NO_SIGNAL;
+    for (int i = 0; i < task->download_nets.n && current_request(task->generation); ++i) {
+        last_err = connect_credentials(task->download_nets.net[i].ssid,
+                                       task->download_nets.net[i].pass,
+                                       task->generation);
+        if (last_err == NET_ERR_NONE) return NET_ERR_NONE;
+    }
+    return last_err;
 }
 
 static int64_t read_network_time(void)
@@ -280,15 +308,18 @@ static bool download_image(request_t *task)
 
 static void network_worker(void *context)
 {
+    static request_t task;
+    static result_t next;
     (void)context;
     for (;;) {
         tal_semaphore_wait_forever(ready);
         tal_mutex_lock(lock);
-        request_t task = pending;
+        task = pending;
         pending.job = JOB_NONE;
         tal_mutex_unlock(lock);
         if (task.job == JOB_NONE) continue;
-        result_t next = { .status = NET_DONE };
+        memset(&next, 0, sizeof(next));
+        next.status = NET_DONE;
         if (task.job == JOB_OFF) {
             if (radio_on && !pocket_tank_cloud_wifi_managed()) {
                 tal_wifi_station_disconnect();
@@ -313,6 +344,7 @@ static void network_worker(void *context)
         if (pending.generation == task.generation) result = next;
         tal_mutex_unlock(lock);
         memset(task.pass, 0, sizeof(task.pass));
+        memset(&task.download_nets, 0, sizeof(task.download_nets));
     }
 }
 
@@ -335,8 +367,9 @@ static void queue_job(net_job_t job, const char *ssid, const char *pass, const p
     tal_mutex_lock(lock);
     pending = (request_t){ .job = job, .generation = pending.generation + 1 };
     for (int i = 0; job == JOB_SCAN && i < saved.n; ++i) wifi_names_add(&pending.known, saved.net[i].ssid);
-    if (ssid) strcpy(pending.ssid, ssid);
-    if (pass) strcpy(pending.pass, pass);
+    if (job == JOB_DOWNLOAD) pending.download_nets = saved;
+    if (ssid) snprintf(pending.ssid, sizeof(pending.ssid), "%s", ssid);
+    if (pass) snprintf(pending.pass, sizeof(pending.pass), "%s", pass);
     if (offer) pending.offer = *offer;
     result.status = NET_BUSY;
     result.error = NET_ERR_NONE;
@@ -398,9 +431,11 @@ int64_t pocket_tank_net_utc(void)
 void net_port_off(void) { if (worker) queue_job(JOB_OFF, NULL, NULL, NULL); }
 bool pocket_tank_net_download(const pocket_tank_ota_offer_t *offer)
 {
-    if (!offer || !saved.n || strncmp(offer->url, "http://", 7) != 0) return false;
+    if (!offer || strncmp(offer->url, "http://", 7) != 0) return false;
+    const bool reuse_cloud_wifi = pocket_tank_cloud_wifi_managed() && wifi_has_ip();
+    if (!reuse_cloud_wifi && !saved.n) return false;
     __atomic_store_n(&download_percent, 0, __ATOMIC_RELAXED);
-    queue_job(JOB_DOWNLOAD, saved.net[0].ssid, saved.net[0].pass, offer);
+    queue_job(JOB_DOWNLOAD, NULL, NULL, offer);
     return true;
 }
 

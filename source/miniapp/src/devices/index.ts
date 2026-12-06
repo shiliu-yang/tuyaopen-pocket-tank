@@ -74,6 +74,7 @@ export function isOfflinePreview(): boolean {
 // in that context.
 let installOfflineBridgeAttempts = 0;
 export function installOfflineBridge(): void {
+  if (hasRealDevice()) return;
   // Resolve the real window object. In TuyaOpen IDE service.html, the bundle
   // runs inside a minipack AMD closure that shadows `window` as a parameter,
   // but `globalThis` is NOT a closure parameter so it always refers to the
