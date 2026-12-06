@@ -489,6 +489,7 @@ static bool begin_negotiation(tank_t *tank)
         }
         initiated = true;
     }
+    ble_gap_adv_stop();
     rx_clear();
     remote_value = remote_end = remote_cccd = 0;
     host_adv_retry_at = join_disc_retry_at = 0;
@@ -516,11 +517,12 @@ static bool begin_negotiation(tank_t *tank)
 bool pocket_tank_link_start(tank_t *tank)
 {
     if (pocket_tank_cloud_pairing_active()) {
-        PR_WARN("Tank Link paused while Tuya BLE pairing is active");
+        PR_WARN("Tank Link blocked: Tuya Cloud pairing is active");
         return false;
     }
     const tank_ble_status_t cur = pocket_tank_link_status();
     if (cur == TANK_BLE_WAITING || cur == TANK_BLE_READY) return false;
+    pocket_tank_cloud_ble_acquire_for_link();
     if (!peer_lock && tal_mutex_create_init(&peer_lock) != OPRT_OK) return false;
     if (!rx_lock && tal_mutex_create_init(&rx_lock) != OPRT_OK) return false;
     if (!rx_ring) {
@@ -582,6 +584,7 @@ void pocket_tank_link_stop(void)
     for (int i = 0; i < n_conns; ++i) {
         ble_gap_terminate(conns[i], BLE_ERR_REM_USER_CONN_TERM);
     }
+    pocket_tank_cloud_ble_release_from_link();
     render_link_leave();
 }
 

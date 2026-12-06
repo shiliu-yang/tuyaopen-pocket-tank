@@ -26,8 +26,8 @@
 | `102` | `brightness` | `value` | `rw` | `5–100`，步进 `5`，单位 `%` |
 | `103` | `sleep_mode` | `bool` | `rw` | 息屏休眠开关 |
 | `104` | `battery_pct` | `value` | `ro` | `0–100`，单位 `%` |
-| `105` | `fish_count` | `value` | `ro` | `0–20` |
 | `106` | `volume` | `value` | `rw` | `0–100`，步进 `5`，单位 `%`（`0` 为静音） |
+| `107` | `fish_count` | `value` | `ro` | `0–20`（避开标准功能 DP `105 basic_private`） |
 
 ### 目录结构
 
@@ -43,7 +43,7 @@ source/miniapp/
     ├── app.less               # 浅色 / 深色主题变量（--app-*）
     ├── config/dpCodes.ts      # 6 个自定义 DP code 常量
     ├── devices/
-    │   ├── schema.ts          # DP Schema 定义（对应云端 101–106）
+    │   ├── schema.ts          # DP Schema 定义（对应云端 101–104、106–107）
     │   └── index.ts           # SmartDeviceModel + dpKit + 离线预览回环
     ├── i18n/                  # 中英文国际化（zh.ts / en.ts / index.ts）
     └── pages/home/

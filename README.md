@@ -21,10 +21,10 @@ tos.py build
 
 | 板型配置 | `source/embedded/dist/` 下的 QIO 烧录包 |
 |---|---|
-| `TUYA_T5AI_BOARD` | `pocket-tank_1.0.0/pocket-tank_QIO_1.0.0.bin` |
-| `WAVESHARE_T5AI_TOUCH_AMOLED_1_75` | `pocket-tank-waveshare_1.0.0/pocket-tank-waveshare_QIO_1.0.0.bin` |
-| `NICEMCU_T5_2_8ISP` | `pocket-tank-nicemcu_1.0.0/pocket-tank-nicemcu_QIO_1.0.0.bin` |
-| `ATK_T5AI_MINI_BOARD` | `pocket-tank-atk_1.0.0/pocket-tank-atk_QIO_1.0.0.bin` |
+| `TUYA_T5AI_BOARD` | `pocket-tank-TUYA_T5AI_BOARD_1.0.2/pocket-tank-TUYA_T5AI_BOARD_QIO_1.0.2.bin` |
+| `WAVESHARE_T5AI_TOUCH_AMOLED_1_75` | `pocket-tank-WAVESHARE_T5AI_TOUCH_AMOLED_1_75_<ver>/pocket-tank-WAVESHARE_T5AI_TOUCH_AMOLED_1_75_QIO_<ver>.bin` |
+| `NICEMCU_T5_2_8ISP` | `pocket-tank-NICEMCU_T5_2_8ISP_<ver>/pocket-tank-NICEMCU_T5_2_8ISP_QIO_<ver>.bin` |
+| `ATK_T5AI_MINI_BOARD` | `pocket-tank-ATK_T5AI_MINI_BOARD_<ver>/pocket-tank-ATK_T5AI_MINI_BOARD_QIO_<ver>.bin` |
 
 此 worktree 的 T5AI 平台基于 `5d1ec7d1`。`source/embedded/t5ai-psram.patch` 将 AP 通用 PSRAM 堆从 8.625 MiB 扩至 12.0625 MiB，为完整模型、KV 缓存与 RGB565 帧留出空间。当前 worktree 已应用该补丁。新检出可用 `git -C "$sdk/platform/T5AI" apply "$project/source/embedded/t5ai-psram.patch"` 恢复布局。
 
@@ -75,8 +75,8 @@ SDIO 挂载沿用 SDK 的 `examples/peripherals/sd`。四块板共用 SD 卡上�
 | `102` | `brightness` | `value` | `rw` | `5–100`（步进 `5`，单位 `%`），调节屏幕亮度并持久化 |
 | `103` | `sleep_mode` | `bool` | `rw` | 息屏休眠 / 唤醒开关 |
 | `104` | `battery_pct` | `value` | `ro` | `0–100`（单位 `%`），上报微雪板电池电量 |
-| `105` | `fish_count` | `value` | `ro` | `0–20`，上报当前鱼缸内鱼的数量 |
 | `106` | `volume` | `value` | `rw` | `0–100`（步进 `5`，单位 `%`），`0` 为静音并持久化 |
+| `107` | `fish_count` | `value` | `ro` | `0–20`，上报当前鱼缸内鱼的数量（避开标准 DP `105`） |
 
 - **A 口串口 CLI（`tal_cli`，115200）**：已集成授权与调试命令，包括 `auth` / `auth-read` / `auth-reset` / `read_mac`（设备授权码读写），以及 `cloud`、`tank`、`tanklink`、`netmgr`、`kv`、`mem`、`reset`、`start`、`stop`。
 - **音频稳定性说明**：亮屏运行期间扬声器保持常开（仅在休眠、关机、切多缸或静音时关闭），配合 `t5ai-audio-speaker-only.patch` 跳过纯播音模式下无用的 AEC 与录音线程，避免内部 SRAM 紧张导致音频初始化或 SD 存盘失败。

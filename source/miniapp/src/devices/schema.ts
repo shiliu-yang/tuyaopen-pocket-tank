@@ -1,7 +1,7 @@
 import { keyBy } from 'lodash-es';
 import { GetSmartDeviceModelDpSchema } from '@ray-js/panel-sdk';
 
-// Mirrors the 6 Pocket Tank custom DPs on PID px6qy37idw0c92u0.
+// Mirrors the 6 Pocket Tank custom DPs on PID 6suz8cevwurdrij2 / bu51yzfgreyovu6l.
 // Re-run "Sync DPs from Cloud" / `tuyaopen-cli miniapp sync-schema` after updating DPs on the platform.
 export const deviceSchema = [
   {
@@ -63,7 +63,7 @@ export const deviceSchema = [
     defaultRecommend: false,
     editPermission: false,
     executable: false,
-    id: 105,
+    id: 107,
     mode: 'ro',
     name: 'Fish Count',
     property: { min: 0, max: 20, scale: 0, step: 1, type: 'value', unit: '' },

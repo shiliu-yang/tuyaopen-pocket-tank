@@ -6,7 +6,7 @@ index 641f614..7bb4eb4 100755
  # list helper force-included by tal_compat.h. Keep warnings but do not fail
  # this vendored stack on them.
  target_compile_options(${MODULE_NAME} PRIVATE -Wno-error)
-+if (TOS_PROJECT_NAME MATCHES "^pocket-tank(-(waveshare|nicemcu|atk))?$")
++if (TOS_PROJECT_NAME MATCHES "^pocket-tank(-.+)?$")
 +    target_compile_definitions(${MODULE_NAME} PUBLIC
 +        TY_HS_BLE_ROLE_CENTRAL=1
 +        TY_HS_BLE_MAX_CONNECTIONS=5

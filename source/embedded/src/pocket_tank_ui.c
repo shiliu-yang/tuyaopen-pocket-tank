@@ -597,14 +597,16 @@ static void tap_device(tank_t *tank, float x, float y)
         break;
     case DEVICE_LINK:
         if (!pocket_tank_experimental_active()) {
-            pocket_tank_cloud_stop_pairing();
-            if (pocket_tank_link_status() == TANK_BLE_READY) {
+            if (pocket_tank_cloud_pairing_active()) {
+                open_view(tank, VIEW_LINK);
+            } else if (pocket_tank_link_status() == TANK_BLE_READY) {
                 pocket_tank_link_open();
+                open_view(tank, VIEW_LINK);
             } else {
                 pocket_tank_link_stop();
                 pocket_tank_link_start(tank);
+                open_view(tank, VIEW_LINK);
             }
-            open_view(tank, VIEW_LINK);
         }
         break;
     case DEVICE_FIRMWARE:
@@ -684,6 +686,10 @@ static void tap_cloud(tank_t *tank, float x, float y)
         if (render_t5_menu_hit(x, y, 1) == 0) open_view(tank, VIEW_DEVICE);
         return;
     }
+    if (!pocket_tank_cloud_pairing_active() && pocket_tank_link_status() != TANK_BLE_OFF) {
+        if (render_t5_menu_hit(x, y, 1) == 0) open_view(tank, VIEW_DEVICE);
+        return;
+    }
     const int hit = render_t5_menu_hit(x, y, 2);
     if (hit < 0) return;
     if (pocket_tank_cloud_pairing_active()) {
@@ -699,7 +705,6 @@ static void tap_cloud(tank_t *tank, float x, float y)
         if (cloud_repair_armed) {
             if (hit == 0) {
                 cloud_repair_armed = false;
-                pocket_tank_link_stop();
                 progression_save(tank);
                 if (pocket_tank_cloud_begin_pairing()) pocket_tank_audio_play(SND_CONFIRM);
             } else if (hit == 1) {
@@ -714,7 +719,6 @@ static void tap_cloud(tank_t *tank, float x, float y)
         return;
     }
     if (hit == 0) {
-        pocket_tank_link_stop();
         if (pocket_tank_cloud_begin_pairing()) pocket_tank_audio_play(SND_CONFIRM);
     } else if (hit == 1) {
         open_view(tank, VIEW_DEVICE);
@@ -732,6 +736,9 @@ static void draw_cloud(uint16_t *frame)
     } else if (pocket_tank_cloud_pairing_active()) {
         const char *rows[] = { "STOP PAIRING", "BACK" };
         render_t5_menu(frame, TANK_W, "PAIRING MODE", rows, 2);
+    } else if (pocket_tank_link_status() != TANK_BLE_OFF) {
+        const char *rows[] = { "BACK" };
+        render_t5_menu(frame, TANK_W, "STOP LINK FIRST", rows, 1);
     } else if (pocket_tank_cloud_activated()) {
         if (cloud_repair_armed) {
             const char *rows[] = { "CONFIRM RE-PAIR", "BACK" };
@@ -946,20 +953,26 @@ void pocket_tank_ui_touch(tank_t *tank, float x, float y, bool down, uint32_t no
             }
             else if (view == VIEW_DEVICE) tap_device(tank, press.x, press.y);
             else if (view == VIEW_LINK) {
-                const tank_ble_status_t st = pocket_tank_link_status();
-                if (st == TANK_BLE_WAITING) {
+                if (pocket_tank_cloud_pairing_active()) {
                     if (render_t5_menu_hit(press.x, press.y, 1) == 0) {
-                        pocket_tank_link_stop();
                         open_view(tank, VIEW_DEVICE);
                     }
                 } else {
-                    const int hit = render_t5_menu_hit(press.x, press.y, 2);
-                    if (hit == 0) {
-                        pocket_tank_link_stop();
-                        pocket_tank_link_start(tank);
-                    } else if (hit == 1) {
-                        pocket_tank_link_stop();
-                        open_view(tank, VIEW_DEVICE);
+                    const tank_ble_status_t st = pocket_tank_link_status();
+                    if (st == TANK_BLE_WAITING) {
+                        if (render_t5_menu_hit(press.x, press.y, 1) == 0) {
+                            pocket_tank_link_stop();
+                            open_view(tank, VIEW_DEVICE);
+                        }
+                    } else {
+                        const int hit = render_t5_menu_hit(press.x, press.y, 2);
+                        if (hit == 0) {
+                            pocket_tank_link_stop();
+                            pocket_tank_link_start(tank);
+                        } else if (hit == 1) {
+                            pocket_tank_link_stop();
+                            open_view(tank, VIEW_DEVICE);
+                        }
                     }
                 }
             }
@@ -1046,7 +1059,10 @@ void pocket_tank_ui_draw(tank_t *tank, uint16_t *frame)
     } else if (view == VIEW_CALIBRATION) {
         adv_render(frame, TANK_W);
     } else if (view == VIEW_LINK) {
-        if (setup_is_sdgift()) {
+        if (pocket_tank_cloud_pairing_active()) {
+            const char *rows[] = { "BACK" };
+            render_t5_menu(frame, TANK_W, "STOP PAIRING FIRST", rows, 1);
+        } else if (setup_is_sdgift()) {
             render_tank(tank, frame, TANK_W);
             render_setup(tank, frame, TANK_W, tank->clock);
         } else {

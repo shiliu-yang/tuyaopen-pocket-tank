@@ -9,9 +9,14 @@ from urllib.parse import urlsplit
 
 BOARDS = {
     "pocket-tank": "TUYA_T5AI_BOARD",
+    "pocket-tank-tuya": "TUYA_T5AI_BOARD",
+    "pocket-tank-TUYA_T5AI_BOARD": "TUYA_T5AI_BOARD",
     "pocket-tank-atk": "ATK_T5AI_MINI_BOARD",
+    "pocket-tank-ATK_T5AI_MINI_BOARD": "ATK_T5AI_MINI_BOARD",
     "pocket-tank-nicemcu": "NICEMCU_T5_2_8ISP",
+    "pocket-tank-NICEMCU_T5_2_8ISP": "NICEMCU_T5_2_8ISP",
     "pocket-tank-waveshare": "WAVESHARE_T5AI_TOUCH_AMOLED_1_75",
+    "pocket-tank-WAVESHARE_T5AI_TOUCH_AMOLED_1_75": "WAVESHARE_T5AI_TOUCH_AMOLED_1_75",
 }
 SECTOR_BYTES = 4096
 HEADER_BYTES = 64

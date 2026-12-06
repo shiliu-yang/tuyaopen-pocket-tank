@@ -1,5 +1,6 @@
 #include <string.h>
 
+#include "ble_mgr.h"
 #include "cJSON.h"
 #include "netcfg.h"
 #include "netmgr.h"
@@ -10,6 +11,7 @@
 #include "pocket_tank_board.h"
 #include "pocket_tank_cli.h"
 #include "pocket_tank_cloud.h"
+#include "pocket_tank_link.h"
 #include "pocket_tank_ui.h"
 #include "tal_api.h"
 #include "tal_cli.h"
@@ -224,6 +226,7 @@ static void cloud_event_handler(tuya_iot_client_t *client, tuya_event_msg_t *eve
         } else if (mode == REPAIR_CANCELLED) {
             PR_NOTICE("Cloud re-pair cancelled after reset");
             __atomic_store_n(&pairing_active, false, __ATOMIC_RELEASE);
+            tuya_ble_set_suspended(true);
             tuya_iot_stop(&cloud_client);
         } else {
             PR_NOTICE("Cloud reset complete, rebooting");
@@ -396,6 +399,8 @@ void pocket_tank_cloud_init(void)
         return;
     }
     __atomic_store_n(&cloud_ready, true, __ATOMIC_RELEASE);
+    /* Keep Tuya BLE suspended outside explicit pairing so Tank Link gets exclusive BLE radio access. */
+    tuya_ble_set_suspended(true);
 
     /* Only auto-connect when the device is already bound to Tuya Cloud.
      * Unbound devices stay offline until the user explicitly taps TUYA CLOUD -> START PAIRING. */
@@ -411,6 +416,23 @@ void pocket_tank_cloud_init(void)
         return;
     }
     PR_NOTICE("Cloud OTA ready: PID=%s version=%s", TUYA_PRODUCT_ID, PROJECT_VERSION);
+}
+
+void pocket_tank_cloud_ble_acquire_for_link(void)
+{
+    /* Suspend Tuya BLE advertising & monitor timer first, then ensure the shared
+     * NimBLE stack is initialized with both Tuya 0xFD50 and Tank Link GATT services
+     * so entering Tank Link before first pairing never locks out Tuya BLE pairing. */
+    tuya_ble_set_suspended(true);
+    if (pocket_tank_cloud_initialized() && !__atomic_load_n(&wifi_managed, __ATOMIC_ACQUIRE)) {
+        cloud_ensure_netmgr();
+    }
+}
+
+void pocket_tank_cloud_ble_release_from_link(void)
+{
+    /* Keep Tuya BLE suspended until the user explicitly starts cloud pairing. */
+    tuya_ble_set_suspended(true);
 }
 
 bool pocket_tank_cloud_initialized(void)
@@ -444,6 +466,10 @@ bool pocket_tank_cloud_begin_pairing(void)
         PR_WARN("Cloud pairing unavailable: not initialized");
         return false;
     }
+    if (pocket_tank_link_status() != TANK_BLE_OFF) {
+        PR_WARN("Cloud pairing blocked: Tank Link is active");
+        return false;
+    }
     if (__atomic_load_n(&cloud_online, __ATOMIC_ACQUIRE)) {
         PR_NOTICE("Cloud pairing ignored: already connected to Tuya Cloud");
         return false;
@@ -451,12 +477,14 @@ bool pocket_tank_cloud_begin_pairing(void)
     if (__atomic_load_n(&pairing_active, __ATOMIC_ACQUIRE)) {
         return true;
     }
+    tuya_ble_set_suspended(false);
     cloud_ensure_netmgr();
     if (tuya_iot_activated(&cloud_client)) {
         PR_NOTICE("Cloud offline: resetting activation to re-pair");
         __atomic_store_n(&repair_mode, REPAIR_TO_PAIR, __ATOMIC_RELEASE);
         if (tuya_iot_reset(&cloud_client) != OPRT_OK || !cloud_ensure_thread()) {
             __atomic_store_n(&repair_mode, REPAIR_NONE, __ATOMIC_RELEASE);
+            tuya_ble_set_suspended(true);
             return false;
         }
         __atomic_store_n(&pairing_active, true, __ATOMIC_RELEASE);
@@ -468,11 +496,14 @@ bool pocket_tank_cloud_begin_pairing(void)
     }
     if (tuya_iot_start(&cloud_client) != OPRT_OK) {
         PR_WARN("Cloud pairing start failed (state=%u)", (unsigned)cloud_client.state);
+        tuya_ble_set_suspended(true);
         return false;
     }
     if (!cloud_ensure_thread()) {
+        tuya_ble_set_suspended(true);
         return false;
     }
+    tuya_ble_adv_update();
     __atomic_store_n(&pairing_active, true, __ATOMIC_RELEASE);
     PR_NOTICE("Cloud pairing started by user");
     return true;
@@ -485,6 +516,7 @@ void pocket_tank_cloud_stop_pairing(void)
     }
     int expected = REPAIR_TO_PAIR;
     __atomic_compare_exchange_n(&repair_mode, &expected, REPAIR_CANCELLED, false, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED);
+    tuya_ble_set_suspended(true);
     netcfg_stop(NETCFG_STOP_ALL_CFG_MODULE);
     tuya_iot_stop(&cloud_client);
     if (cloud_client.binding != NULL && cloud_client.token_get.sem) {
@@ -599,13 +631,14 @@ void pocket_tank_cloud_print_status(void)
 {
     tuya_iot_license_t lic = { 0 };
     const bool has_lic = tuya_authorize_read(&lic) == OPRT_OK;
-    PR_NOTICE("Cloud: pid=%s ver=%s ready=%d activated=%d online=%d pairing=%d wifi_mgr=%d ota_busy=%d auth=%s",
+    PR_NOTICE("Cloud: pid=%s ver=%s ready=%d activated=%d online=%d pairing=%d ble_susp=%d wifi_mgr=%d ota_busy=%d auth=%s",
               TUYA_PRODUCT_ID[0] ? TUYA_PRODUCT_ID : "(none)",
               PROJECT_VERSION,
               (int)pocket_tank_cloud_initialized(),
               (int)pocket_tank_cloud_activated(),
               (int)__atomic_load_n(&cloud_online, __ATOMIC_ACQUIRE),
               (int)pocket_tank_cloud_pairing_active(),
+              (int)tuya_ble_is_suspended(),
               (int)pocket_tank_cloud_wifi_managed(),
               (int)pocket_tank_cloud_ota_busy(),
               has_lic ? "ok" : "missing");
@@ -633,6 +666,7 @@ void pocket_tank_cloud_stop(void)
     }
     __atomic_store_n(&pairing_active, false, __ATOMIC_RELEASE);
     __atomic_store_n(&cloud_online, false, __ATOMIC_RELEASE);
+    tuya_ble_set_suspended(true);
     tuya_iot_stop(&cloud_client);
     PR_NOTICE("Cloud client stopped");
 }

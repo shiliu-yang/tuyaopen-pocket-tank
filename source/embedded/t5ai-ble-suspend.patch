@@ -1,0 +1,148 @@
+diff --git a/iot-core/ble/ble_mgr.c b/iot-core/ble/ble_mgr.c
+index 27e2e1e..2b3ad02 100755
+--- a/iot-core/ble/ble_mgr.c
++++ b/iot-core/ble/ble_mgr.c
+@@ -98,6 +98,7 @@ typedef struct {
+     TIMER_ID monitor_timer;
+ 
+     uint8_t pair_rand[6];
++    bool is_connected;
+     bool is_paired;
+     bool *is_bound;
+     bool iot_conn_stat;
+@@ -122,6 +123,7 @@ typedef struct {
+ 
+ static tuya_ble_mgr_t *s_ble_mgr = NULL;
+ static bool s_ble_debug = false;
++static volatile bool s_ble_suspended = false;
+ 
+ /**
+  * @brief Prints the raw data in hexadecimal format.
+@@ -410,7 +412,7 @@ static void ble_adv_update(tuya_ble_mgr_t *ble)
+ {
+     int rt = OPRT_OK;
+     bool changed = true;
+-    if (NULL == ble) {
++    if (NULL == ble || s_ble_suspended) {
+         return;
+     }
+     if (NULL != ble->adv_mutex) {
+@@ -471,6 +473,47 @@ int tuya_ble_adv_update(void)
+     return OPRT_OK;
+ }
+ 
++void tuya_ble_set_suspended(bool suspended)
++{
++    s_ble_suspended = suspended;
++    tuya_ble_mgr_t *ble = s_ble_mgr;
++    if (NULL == ble) {
++        return;
++    }
++    if (suspended) {
++        if (ble->monitor_timer) {
++            core_sw_timer_stop(ble->monitor_timer);
++        }
++        if (ble->pair_timer) {
++            core_sw_timer_stop(ble->pair_timer);
++        }
++        if (NULL != ble->adv_mutex) {
++            core_mutex_lock(ble->adv_mutex);
++        }
++        if (ble->is_advertising) {
++            core_ble_advertising_stop();
++            ble->is_advertising = false;
++        }
++        if (NULL != ble->adv_mutex) {
++            core_mutex_unlock(ble->adv_mutex);
++        }
++        if (ble->is_connected) {
++            core_ble_disconnect(ble->peer_info);
++        }
++        PR_NOTICE("tuya ble suspended");
++    } else {
++        if (ble->monitor_timer) {
++            core_sw_timer_start(ble->monitor_timer, 3000, CORE_TIMER_CYCLE);
++        }
++        PR_NOTICE("tuya ble resumed");
++    }
++}
++
++bool tuya_ble_is_suspended(void)
++{
++    return s_ble_suspended;
++}
++
+ bool tuya_ble_is_paired(void)
+ {
+     return (NULL != s_ble_mgr && s_ble_mgr->is_paired);
+@@ -489,7 +532,7 @@ static void ble_mointor_timer_cb(TIMER_ID timer_id, void *arg)
+ {
+     tuya_ble_mgr_t *ble = (tuya_ble_mgr_t *)arg;
+ 
+-    if (NULL == ble) {
++    if (NULL == ble || s_ble_suspended) {
+         return;
+     }
+ 
+@@ -1088,7 +1131,7 @@ static void core_ble_event_callback(void *data)
+ 
+     switch (msg->type) {
+     case CORE_BLE_STACK_INIT: {
+-        if (msg->ble_event.init == 0) {
++        if (msg->ble_event.init == 0 && !s_ble_suspended) {
+             ble_adv_update(ble);
+         }
+     } break;
+@@ -1103,6 +1146,7 @@ static void core_ble_event_callback(void *data)
+                 core_mutex_unlock(ble->adv_mutex);
+             }
+             memcpy(&ble->peer_info, &msg->ble_event.connect.peer, sizeof(CORE_BLE_PEER_INFO_T));
++            ble->is_connected = true;
+             ble->recv_sn = 0;
+             ble->send_sn = 1;
+             ble->last_active_ms = core_system_get_millisecond();
+@@ -1125,10 +1169,11 @@ static void core_ble_event_callback(void *data)
+         memset(&ble->peer_info, 0x00, sizeof(CORE_BLE_PEER_INFO_T));
+         memset(ble->pair_rand, 0x00, sizeof(ble->pair_rand));
+         core_sw_timer_stop(ble->pair_timer);
++        ble->is_connected = false;
+         ble->is_paired = false;
+         ble->iot_online_ms = 0;
+         ble_channel_reset_rx();
+-        if (!tuya_iot_is_connected()) {
++        if (!s_ble_suspended && !tuya_iot_is_connected()) {
+             ble_adv_update(ble);
+         }
+         PR_NOTICE("Ble Disonnected");
+@@ -1295,7 +1340,9 @@ int tuya_ble_init(tuya_ble_cfg_t *cfg)
+     TUYA_CALL_ERR_GOTO(core_mutex_create_init(&ble->adv_mutex), __exit);
+     TUYA_CALL_ERR_GOTO(core_sw_timer_create(ble_pair_timeout_cb, ble, &ble->pair_timer), __exit);
+     TUYA_CALL_ERR_GOTO(core_sw_timer_create(ble_mointor_timer_cb, ble, &ble->monitor_timer), __exit);
+-    TUYA_CALL_ERR_GOTO(core_sw_timer_start(ble->monitor_timer, 3000, CORE_TIMER_CYCLE), __exit);
++    if (!s_ble_suspended) {
++        TUYA_CALL_ERR_GOTO(core_sw_timer_start(ble->monitor_timer, 3000, CORE_TIMER_CYCLE), __exit);
++    }
+     tuya_ble_session_add(BLE_SESSION_SYSTEM, ble_session_system_process, ble);
+     tuya_ble_session_add(BLE_SESSION_CHANNEL, ble_session_channel_process, ble);
+     tuya_ble_session_add(BLE_SESSION_DP, ble_session_dp_process, ble->cfg.client);
+diff --git a/iot-core/ble/ble_mgr.h b/iot-core/ble/ble_mgr.h
+index 19e5840..364bd1f 100755
+--- a/iot-core/ble/ble_mgr.h
++++ b/iot-core/ble/ble_mgr.h
+@@ -91,6 +91,16 @@ bool tuya_ble_is_paired(void);
+  */
+ int tuya_ble_adv_update(void);
+ 
++/**
++ * @brief Suspends or resumes Tuya BLE advertising and background monitoring.
++ *
++ * When suspended, Tuya BLE stops advertising and yields the BLE radio
++ * exclusively to another subsystem (e.g. Tank Link) without tearing down
++ * the shared BLE stack or affecting Wi-Fi/MQTT cloud connectivity.
++ */
++void tuya_ble_set_suspended(bool suspended);
++bool tuya_ble_is_suspended(void);
++
+ /**
+  * @brief Sends data over the BLE connection.
+  *
